@@ -62,6 +62,7 @@ func copyReader(reader *Reader) *Reader {
 type stepReader struct {
 	steps []step
 	index int
+	stall bool
 }
 
 // step defines a single read step for the stepReader, containing the data to
@@ -75,6 +76,10 @@ type step struct {
 // error for the current step, and advancing to the next step.
 func (r *stepReader) Read(buffer []byte) (int, error) {
 	if r.index >= len(r.steps) {
+		if r.stall {
+			return 0, nil
+		}
+
 		return 0, io.EOF
 	}
 
@@ -116,7 +121,7 @@ var releaseTestCases = map[string]releaseParams{
 	"cr-only": {
 		inputs: []string{"hello\r"},
 		setup:  NewState(0, 0, 0, 0),
-		expect: Position{Byte: 6, Line: 0, Char: 6},
+		expect: Position{Byte: 6, Line: 1, Char: 0},
 	},
 
 	// single-call cases with newlines.
@@ -132,6 +137,11 @@ var releaseTestCases = map[string]releaseParams{
 	},
 	"crlf": {
 		inputs: []string{"hello\r\nworld"},
+		setup:  NewState(0, 0, 0, 0),
+		expect: Position{Byte: 12, Line: 1, Char: 5},
+	},
+	"split-crlf": {
+		inputs: []string{"hello\r", "\nworld"},
 		setup:  NewState(0, 0, 0, 0),
 		expect: Position{Byte: 12, Line: 1, Char: 5},
 	},
@@ -323,6 +333,7 @@ func TestPosition(t *testing.T) {
 type extendParams struct {
 	reader *Reader
 	steps  []step
+	stall  bool
 	expect *Reader
 	num    int
 }
@@ -335,6 +346,29 @@ var extendTestCases = map[string]extendParams{
 			Evict, 4, 8, NewState(2, 11, 3, 7), io.EOF),
 		expect: NewReaderState([]byte("hello"),
 			Evict, 4, 8, NewState(2, 11, 3, 7), io.EOF),
+	},
+	"no-progress": {
+		reader: NewReaderState(make([]byte, 0, 8),
+			Evict, 4, 8, NewState(0, 0, 0, 0), nil),
+		stall: true,
+		expect: NewReaderState([]byte{},
+			Evict, 4, 8, NewState(0, 0, 0, 0), io.ErrNoProgress),
+	},
+	"temporary-no-progress": {
+		reader: NewReaderState(make([]byte, 0, 8),
+			Evict, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps: []step{{}, {}, {data: "xy"}},
+		expect: NewReaderState([]byte("xy"),
+			Evict, 4, 8, NewState(0, 0, 0, 0), nil),
+		num: 2,
+	},
+	"near-no-progress-limit": {
+		reader: NewReaderState(make([]byte, 0, 8),
+			Evict, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps: append(make([]step, 99), step{data: "xy", err: io.EOF}),
+		expect: NewReaderState([]byte("xy"),
+			Evict, 4, 8, NewState(0, 0, 0, 0), io.EOF),
+		num: 2,
 	},
 	"extend-buffer": {
 		reader: NewReaderState([]byte("ab"),
@@ -419,7 +453,7 @@ func TestExtend(t *testing.T) {
 		Run(func(t test.Test, param extendParams) {
 			// Given
 			reader := copyReader(param.reader)
-			reader.reader = &stepReader{steps: param.steps}
+			reader.reader = &stepReader{steps: param.steps, stall: param.stall}
 
 			// When
 			num := reader.extend()
@@ -482,6 +516,36 @@ var skipTestCases = map[string]skipParams{
 		skip:   3,
 		remain: "abc",
 		state:  Position{Byte: 3, Line: 1, Char: 0},
+		error:  io.EOF,
+	},
+	"carriage-return": {
+		reader: NewReaderState(make([]byte, 0, 64),
+			Retain, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps:  []step{{data: "\rabc", err: io.EOF}},
+		skip:   1,
+		remain: "abc",
+		state:  Position{Byte: 1, Line: 1, Char: 0},
+		error:  io.EOF,
+	},
+	"carriage-return-line-feed": {
+		reader: NewReaderState(make([]byte, 0, 64),
+			Retain, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps:  []step{{data: "\r\nabc", err: io.EOF}},
+		skip:   2,
+		remain: "abc",
+		state:  Position{Byte: 2, Line: 1, Char: 0},
+		error:  io.EOF,
+	},
+	"split-carriage-return-line-feed": {
+		reader: NewReaderState(make([]byte, 0, 64),
+			Retain, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps: []step{
+			{data: "\r"},
+			{data: "\nabc", err: io.EOF},
+		},
+		skip:   2,
+		remain: "abc",
+		state:  Position{Byte: 2, Line: 1, Char: 0},
 		error:  io.EOF,
 	},
 	"unicodes": {
@@ -565,6 +629,13 @@ var compareTestCases = map[string]compareParams{
 		state:  Position{Byte: 0, Line: 0, Char: 0},
 		error:  io.EOF,
 	},
+	"partial-no-progress": {
+		reader: NewReaderState(make([]byte, 0, 64),
+			Retain, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps:  append([]step{{data: "ab"}}, make([]step, 101)...),
+		expect: []byte("abcd"),
+		error:  io.ErrNoProgress,
+	},
 	"short-eof": {
 		reader: NewReaderState(make([]byte, 0, 64),
 			Retain, 4, 8, NewState(0, 0, 0, 0), nil),
@@ -646,6 +717,13 @@ var accessTestCases = map[string]accessParams{
 		ok:     false,
 		state:  Position{Byte: 0, Line: 0, Char: 0},
 		error:  io.EOF,
+	},
+	"reader-no-progress": {
+		reader: NewReaderState(make([]byte, 0, 64),
+			Retain, 4, 8, NewState(0, 0, 0, 0), nil),
+		steps:  make([]step, 101),
+		expect: EOF,
+		error:  io.ErrNoProgress,
 	},
 	"buffer-request-offset-hit": {
 		reader: NewReaderState([]byte("abc"),

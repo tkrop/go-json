@@ -67,6 +67,18 @@ var unmarshalTestCases = map[string]unmarshalParams{
 	"hex-int": {
 		input: `0x10`, output: new(int), expect: test.Ptr(16),
 	},
+	"native-numbers": {
+		input:  `[9007199254740993,0x7FFFFFFFFFFFFFFF,1.0]`,
+		output: new(any),
+		expect: test.Ptr[any]([]any{
+			int64(9007199254740993), int64(9223372036854775807),
+			float64(1),
+		}),
+	},
+	"native-hex-above-int64": {
+		input: `0x8000000000000000`, output: new(any),
+		expect: test.Ptr[any](float64(9223372036854775808)),
+	},
 	"complex128": {
 		input: `1+2i`, output: new(complex128),
 		expect: test.Ptr(complex128(1 + 2i)),

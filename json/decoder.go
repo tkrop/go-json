@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"reflect"
 	"strconv"
+	"strings"
 	"unsafe"
 )
 
@@ -68,6 +69,11 @@ func (e *DecodeError) Error() string {
 		e.Msg, e.Type, e.Pos.Byte, e.Pos.Line, e.Pos.Char, e.Token)
 }
 
+// Unwrap returns the underlying error, if any.
+func (e *DecodeError) Unwrap() error {
+	return e.Err
+}
+
 // DecoderState represents the state function used by the decoder to determine
 // the next token and its value from the input stream.
 type DecoderState func(*Decoder) (byte, []byte, error)
@@ -81,10 +87,15 @@ type Decoder struct {
 	// The field mappings cached for this decoder.
 	fields map[reflect.Type]*Fields
 
-	// The stack to keep track of whether we are pushing a new object or array.
-	stack []bool
 	// The current state function.
 	state DecoderState
+	// The stack to keep track of whether we are pushing a new object or array.
+	stack []bool
+	// Lookback flag to track whether the previous type was a comma.
+	//
+	// TODO: Consider using a more general lookback mechanism for other token
+	// types as well when needed.
+	comma bool
 }
 
 // NewDecoder creates a new decoder using the provided scanner and sets the
@@ -99,18 +110,18 @@ func NewDecoder(scanner Scanner) *Decoder {
 
 // NewDecoderBuffer creates a new default buffered decoder using the provided buffer.
 func NewDecoderBuffer(buffer []byte) *Decoder {
-	return NewDecoder(NewScanner(NewBuffer(buffer)))
+	return NewDecoder(NewCodeScanner(NewScanner(NewBuffer(buffer))))
 }
 
 // NewDecoderReader creates a new default buffered decoder for the supplied reader.
 func NewDecoderReader(reader io.Reader) *Decoder {
-	return NewDecoder(NewScanner(NewReader(reader)))
+	return NewDecoder(NewCodeScanner(NewScanner(NewReader(reader))))
 }
 
 // NewDecoderSource creates a new buffered decoder for the supplier reader
 // using the provided buffer as working storage.
 func NewDecoderSource(reader io.Reader, buffer []byte) *Decoder {
-	return NewDecoder(NewScannerSource(reader, buffer[:0]))
+	return NewDecoder(NewCodeScanner(NewScannerSource(reader, buffer[:0])))
 }
 
 // SetMode sets the mode used for reading, scanning, and decoding. The following
@@ -187,6 +198,32 @@ func (d *Decoder) pop() bool {
 // len is a convenience method that returns the current stack length.
 func (d *Decoder) len() int { return len(d.stack) }
 
+// accept reports whether a token type is allowed in the current mode.
+func (d *Decoder) accept(typ byte) bool {
+	switch typ {
+	case Quote:
+		return d.mode&Json == 0
+	case Plain:
+		return d.mode&Relaxed != 0
+	case HexaDecimal, NaN, Infinity:
+		return d.mode&Json == 0
+	case Complex:
+		return d.mode&Extended != 0
+	default:
+		return true
+	}
+}
+
+// position returns the current scanner position.
+func (d *Decoder) position() Position {
+	return d.scanner.Position()
+}
+
+// next returns the next scanner token.
+func (d *Decoder) next(ctx ScanContext) (byte, []byte) {
+	return d.scanner.Next(ctx)
+}
+
 // Next returns the token type and a []byte referencing the next logical token
 // in the stream. The []byte is only valid until Next is called again.  At the
 // end of the input stream, Next returns EOF, nil, io.EOF.
@@ -213,13 +250,21 @@ func (d *Decoder) Next() (byte, []byte, error) {
 
 // stateObjectKey is the state function for parsing the key of an object.
 func (d *Decoder) stateObjectKey() (byte, []byte, error) {
-	typ, token := d.scanner.Next(ObjectKey)
+	typ, token := d.next(ObjectKey)
 	if typ == EOF {
 		return 0, nil, io.ErrUnexpectedEOF
 	}
 
+	comma := d.comma
+	d.comma = false
+
 	switch typ {
 	case ObjectEnd:
+		if comma {
+			return 0, nil, NewErrState("object key",
+				d.position(), typ, token)
+		}
+
 		inObj := d.pop()
 		switch {
 		case d.len() == 0:
@@ -241,13 +286,13 @@ func (d *Decoder) stateObjectKey() (byte, []byte, error) {
 
 			return typ, token, nil
 		}
-	case Plain:
-		if d.mode&Json != Json && d.mode&Relaxed != 0 {
+	case Plain, True, False, Null, Infinity, NaN:
+		if d.mode&Relaxed != 0 || d.mode&Json == 0 {
 			d.state = (*Decoder).stateObjectColon
 
 			return typ, token, nil
 		}
-	case Integer, Decimal, Complex, HexaDecimal, Infinity, NaN, True, False, Null:
+	case Integer, Decimal, Complex, HexaDecimal:
 		if d.mode&Relaxed != 0 {
 			d.state = (*Decoder).stateObjectColon
 
@@ -262,13 +307,13 @@ func (d *Decoder) stateObjectKey() (byte, []byte, error) {
 	}
 
 	return 0, nil, NewErrState("object key",
-		d.scanner.Position(), typ, token)
+		d.position(), typ, token)
 }
 
 // stateObjectColon is the state function for parsing the colon after a key in
 // an object.
 func (d *Decoder) stateObjectColon() (byte, []byte, error) {
-	typ, token := d.scanner.Next(ObjectColon)
+	typ, token := d.next(ObjectColon)
 	if typ == EOF {
 		return 0, nil, io.ErrUnexpectedEOF
 	}
@@ -280,21 +325,24 @@ func (d *Decoder) stateObjectColon() (byte, []byte, error) {
 		return d.state(d)
 	default:
 		return 0, nil, NewErrState("object colon",
-			d.scanner.Position(), typ, token)
+			d.position(), typ, token)
 	}
 }
 
 // stateObjectValue is the state function for parsing the value after a colon
 // in an object.
 func (d *Decoder) stateObjectValue() (byte, []byte, error) {
-	typ, token := d.scanner.Next(ObjectValue)
+	typ, token := d.next(ObjectValue)
 	switch typ {
 	case EOF:
 		return 0, nil, io.ErrUnexpectedEOF
+	case ERROR:
+		return 0, nil, NewErrState("object value",
+			d.position(), typ, token)
 	case Zero:
 		if len(token) == 0 {
 			return 0, nil, NewErrState(
-				"object value", d.scanner.Position(), typ, token)
+				"object value", d.position(), typ, token)
 		}
 
 		switch token[0] {
@@ -304,7 +352,7 @@ func (d *Decoder) stateObjectValue() (byte, []byte, error) {
 			d.state = (*Decoder).stateObjectEnd
 		default:
 			return 0, nil, NewErrState(
-				"object value", d.scanner.Position(), typ, token)
+				"object value", d.position(), typ, token)
 		}
 
 		return Zero, token, nil
@@ -318,14 +366,12 @@ func (d *Decoder) stateObjectValue() (byte, []byte, error) {
 		d.push(false)
 
 		return typ, token, nil
-	case Quote, Plain:
-		if d.mode&Json == Json {
+	default:
+		if !d.accept(typ) {
 			return 0, nil, NewErrState("object value",
-				d.scanner.Position(), typ, token)
+				d.position(), typ, token)
 		}
 
-		fallthrough
-	default:
 		d.state = (*Decoder).stateObjectComma
 
 		return typ, token, nil
@@ -350,7 +396,7 @@ func (d *Decoder) stateObjectEnd() (byte, []byte, error) {
 // stateObjectComma is the state function for parsing the comma after a value
 // in an object.
 func (d *Decoder) stateObjectComma() (byte, []byte, error) {
-	typ, token := d.scanner.Next(ObjectKey)
+	typ, token := d.next(ObjectKey)
 	if typ == EOF {
 		return 0, nil, io.ErrUnexpectedEOF
 	}
@@ -368,20 +414,30 @@ func (d *Decoder) stateObjectComma() (byte, []byte, error) {
 
 		return typ, token, nil
 	case Comma:
+		if d.mode&Json != 0 {
+			d.comma = true
+		}
 		d.state = (*Decoder).stateObjectKey
 
 		return d.state(d)
 	default:
 		return 0, nil, NewErrState("object comma",
-			d.scanner.Position(), typ, token)
+			d.position(), typ, token)
 	}
 }
 
 // stateArrayValue is the state function for parsing a value in an array.
 func (d *Decoder) stateArrayValue() (byte, []byte, error) {
-	typ, token := d.scanner.Next(ArrayValue)
+	comma := d.comma
+	d.comma = false
+
+	typ, token := d.next(ArrayValue)
 	if typ == EOF {
 		return 0, nil, io.ErrUnexpectedEOF
+	}
+	if typ == ERROR {
+		return 0, nil, NewErrState("array value",
+			d.position(), typ, token)
 	}
 
 	switch typ {
@@ -396,6 +452,11 @@ func (d *Decoder) stateArrayValue() (byte, []byte, error) {
 
 		return typ, token, nil
 	case ArrayEnd:
+		if comma {
+			return 0, nil, NewErrState("array value",
+				d.position(), typ, token)
+		}
+
 		inObj := d.pop()
 		switch {
 		case d.len() == 0:
@@ -409,15 +470,13 @@ func (d *Decoder) stateArrayValue() (byte, []byte, error) {
 		return typ, token, nil
 	case Comma:
 		return 0, nil, NewErrState("array value",
-			d.scanner.Position(), typ, token)
-	case Quote, Plain:
-		if d.mode&Json == Json {
+			d.position(), typ, token)
+	default:
+		if !d.accept(typ) {
 			return 0, nil, NewErrState("array value",
-				d.scanner.Position(), typ, token)
+				d.position(), typ, token)
 		}
 
-		fallthrough
-	default:
 		d.state = (*Decoder).stateArrayComma
 
 		return typ, token, nil
@@ -427,7 +486,7 @@ func (d *Decoder) stateArrayValue() (byte, []byte, error) {
 // stateArrayComma is the state function for parsing the comma after a value
 // in an array.
 func (d *Decoder) stateArrayComma() (byte, []byte, error) {
-	typ, token := d.scanner.Next(ArrayValue)
+	typ, token := d.next(ArrayValue)
 	if typ == EOF {
 		return 0, nil, io.ErrUnexpectedEOF
 	}
@@ -445,21 +504,28 @@ func (d *Decoder) stateArrayComma() (byte, []byte, error) {
 
 		return typ, token, nil
 	case Comma:
+		if d.mode&Json != 0 {
+			d.comma = true
+		}
 		d.state = (*Decoder).stateArrayValue
 
 		return d.state(d)
 	default:
 		return 0, nil, NewErrState("array comma",
-			d.scanner.Position(), typ, token)
+			d.position(), typ, token)
 	}
 }
 
 // stateValue is the state function for parsing a value in the root of the JSON
 // document.
 func (d *Decoder) stateValue() (byte, []byte, error) {
-	typ, token := d.scanner.Next(RootValue)
-	if typ == EOF {
+	typ, token := d.next(RootValue)
+	switch typ {
+	case EOF:
 		return 0, nil, io.ErrUnexpectedEOF
+	case ERROR:
+		return 0, nil, NewErrState("value",
+			d.position(), typ, token)
 	}
 
 	switch typ {
@@ -475,15 +541,13 @@ func (d *Decoder) stateValue() (byte, []byte, error) {
 		return typ, token, nil
 	case Comma:
 		return 0, nil, NewErrState("value",
-			d.scanner.Position(), typ, token)
-	case Quote, Plain:
-		if d.mode&Json == Json {
+			d.position(), typ, token)
+	default:
+		if !d.accept(typ) {
 			return 0, nil, NewErrState("value",
-				d.scanner.Position(), typ, token)
+				d.position(), typ, token)
 		}
 
-		fallthrough
-	default:
 		d.state = (*Decoder).stateEnd
 
 		return typ, token, nil
@@ -493,10 +557,10 @@ func (d *Decoder) stateValue() (byte, []byte, error) {
 // stateEnd validates the end of the JSON document, allowing only trailing
 // whitespace and comments.
 func (d *Decoder) stateEnd() (byte, []byte, error) {
-	typ, token := d.scanner.Next(RootEnd)
+	typ, token := d.next(RootEnd)
 	if typ != EOF {
 		return 0, nil, NewErrState(
-			"root end", d.scanner.Position(), typ, token)
+			"root end", d.position(), typ, token)
 	}
 
 	err := d.scanner.Error()
@@ -508,7 +572,7 @@ func (d *Decoder) stateEnd() (byte, []byte, error) {
 	}
 
 	return 0, nil, NewErrState(
-		"root end", d.scanner.Position(), EOF, nil)
+		"root end", d.position(), EOF, nil)
 }
 
 //
@@ -524,11 +588,11 @@ func (d *Decoder) Decode(value any) error {
 	rv := reflect.ValueOf(value)
 	switch {
 	case !rv.IsValid():
-		return NewErrDecode("invalid", d.scanner.Position(), EOF, nil, nil, nil)
+		return NewErrDecode("invalid", d.position(), EOF, nil, nil, nil)
 	case rv.Kind() != reflect.Pointer:
-		return NewErrDecode("no-pointer", d.scanner.Position(), EOF, nil, rv.Type(), nil)
+		return NewErrDecode("no-pointer", d.position(), EOF, nil, rv.Type(), nil)
 	case rv.IsNil():
-		return NewErrDecode("nil", d.scanner.Position(), EOF, nil, rv.Type(), nil)
+		return NewErrDecode("nil", d.position(), EOF, nil, rv.Type(), nil)
 	default:
 		return d.decodeValue(rv.Elem())
 	}
@@ -575,7 +639,7 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("object",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			m, err := d.decodeMapAny()
 			if err != nil {
@@ -588,7 +652,7 @@ func (d *Decoder) decodeValueToken(
 			return d.decodeStruct(v)
 		default:
 			return NewErrDecode("object type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -598,7 +662,7 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("array",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			s, err := d.decodeSliceAny()
 			if err != nil {
@@ -611,7 +675,7 @@ func (d *Decoder) decodeValueToken(
 			return d.decodeArray(v)
 		default:
 			return NewErrDecode("array type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -624,12 +688,12 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("bool",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			v.Set(reflect.ValueOf(value))
 		default:
 			return NewErrDecode("bool type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -642,7 +706,7 @@ func (d *Decoder) decodeValueToken(
 			return nil
 		default:
 			return NewErrDecode("null type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 	case String, Quote, Plain:
@@ -650,14 +714,14 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("string",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			v.Set(reflect.ValueOf(string(token)))
 		case reflect.String:
 			v.SetString(string(token))
 		default:
 			return NewErrDecode("string type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -667,7 +731,7 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("number",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			num, err := d.decodeNumberAny(typ, token)
 			if err != nil {
@@ -675,19 +739,23 @@ func (d *Decoder) decodeValueToken(
 			}
 			v.Set(reflect.ValueOf(num))
 
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		case reflect.Int, reflect.Int8, reflect.Int16,
+			reflect.Int32, reflect.Int64:
+
 			num, err := strconv.ParseInt(viewString(token), 10, 64)
 			if err != nil || v.OverflowInt(num) {
 				return NewErrDecode("number int",
-					d.scanner.Position(), typ, token, v.Type(), err)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.SetInt(num)
 
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		case reflect.Uint, reflect.Uint8, reflect.Uint16,
+			reflect.Uint32, reflect.Uint64:
+
 			num, err := strconv.ParseUint(viewString(token), 10, 64)
 			if err != nil || v.OverflowUint(num) {
 				return NewErrDecode("number uint",
-					d.scanner.Position(), typ, token, v.Type(), err)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.SetUint(num)
 
@@ -695,13 +763,13 @@ func (d *Decoder) decodeValueToken(
 			num, err := strconv.ParseFloat(viewString(token), v.Type().Bits())
 			if err != nil || v.OverflowFloat(num) {
 				return NewErrDecode("number float",
-					d.scanner.Position(), typ, token, v.Type(), err)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.SetFloat(num)
 
 		default:
 			return NewErrDecode("number type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -711,7 +779,7 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("hexa-decimal number",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			value, err := d.decodeNumberAny(typ, token)
 			if err != nil {
@@ -719,28 +787,39 @@ func (d *Decoder) decodeValueToken(
 			}
 			v.Set(reflect.ValueOf(value))
 
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-			num, _ := strconv.ParseInt(viewString(token), 0, 64)
-			if v.OverflowInt(num) {
+		case reflect.Int, reflect.Int8, reflect.Int16,
+			reflect.Int32, reflect.Int64:
+
+			num, err := strconv.ParseInt(viewString(token), 0, 64)
+			if err != nil || v.OverflowInt(num) {
 				return NewErrDecode("hexa-decimal number int overflow",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.SetInt(num)
 
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-			num, _ := strconv.ParseInt(viewString(token), 0, 64)
-			if num < 0 || v.OverflowUint(uint64(num)) {
+		case reflect.Uint, reflect.Uint8, reflect.Uint16,
+			reflect.Uint32, reflect.Uint64:
+
+			text := strings.TrimPrefix(viewString(token), "+")
+			num, err := strconv.ParseUint(text, 0, 64)
+			if err != nil || v.OverflowUint(num) {
 				return NewErrDecode("hexa-decimal number uint overflow",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), err)
 			}
-			v.SetUint(uint64(num))
+			v.SetUint(num)
 
 		case reflect.Float64, reflect.Float32:
-			num, _ := strconv.ParseInt(viewString(token), 0, 64)
-			v.SetFloat(float64(num))
+			num, err := strconv.ParseFloat(
+				viewString(token)+"p0", v.Type().Bits())
+			if err != nil {
+				return NewErrDecode("hexa-decimal number float",
+					d.position(), typ, token, v.Type(), err)
+			}
+			v.SetFloat(num)
+
 		default:
 			return NewErrDecode("hexa-decimal number type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -750,34 +829,37 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("complex number",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			num, err := strconv.ParseComplex(
 				normcomplex(viewString(token)), 128)
 			if err != nil {
 				return NewErrDecode("complex number",
-					d.scanner.Position(), typ, token, v.Type(), err)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.Set(reflect.ValueOf(num))
+
 		case reflect.Complex64:
 			num, err := strconv.ParseComplex(
 				normcomplex(viewString(token)), 64)
 			if err != nil {
 				return NewErrDecode("complex number",
-					d.scanner.Position(), typ, token, v.Type(), err)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.SetComplex(num)
+
 		case reflect.Complex128:
 			num, err := strconv.ParseComplex(
 				normcomplex(viewString(token)), 128)
 			if err != nil {
 				return NewErrDecode("complex number",
-					d.scanner.Position(), typ, token, v.Type(), err)
+					d.position(), typ, token, v.Type(), err)
 			}
 			v.SetComplex(num)
+
 		default:
 			return NewErrDecode("complex number type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -793,14 +875,14 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("infinity",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			v.Set(reflect.ValueOf(num))
 		case reflect.Float64, reflect.Float32:
 			v.SetFloat(num)
 		default:
 			return NewErrDecode("infinity type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
@@ -811,21 +893,23 @@ func (d *Decoder) decodeValueToken(
 		case reflect.Interface:
 			if v.NumMethod() > 0 {
 				return NewErrDecode("nan",
-					d.scanner.Position(), typ, token, v.Type(), nil)
+					d.position(), typ, token, v.Type(), nil)
 			}
 			v.Set(reflect.ValueOf(num))
+
 		case reflect.Float64, reflect.Float32:
 			v.SetFloat(num)
+
 		default:
 			return NewErrDecode("nan type",
-				d.scanner.Position(), typ, token, v.Type(), nil)
+				d.position(), typ, token, v.Type(), nil)
 		}
 
 		return nil
 
 	default:
 		return NewErrDecode("unknown",
-			d.scanner.Position(), typ, token, v.Type(), nil)
+			d.position(), typ, token, v.Type(), nil)
 	}
 }
 
@@ -837,46 +921,65 @@ func (d *Decoder) decodeNumberAny(typ byte, token []byte) (any, error) {
 		return d.decodeNumberPrecise(typ, token)
 	}
 
+	return d.decodeNumberNative(token, typ)
+}
+
+// decodeNumberNative decodes a JSON number token into an any value using native Go
+// types. It handles integers, hexadecimal numbers, and decimals, applying the
+// consistent overflow policy for integers outside the int64 range. It returns the
+// decoded value or an error if the token cannot be parsed correctly.
+func (d *Decoder) decodeNumberNative(token []byte, typ byte) (any, error) {
 	text := viewString(token)
-	if typ == HexaDecimal {
-		num, err := strconv.ParseInt(text, 0, 64)
-		if err != nil {
-			return nil, NewErrDecode("hexa-decimal number",
-				d.scanner.Position(), typ, token, nil, nil)
+	//nolint:nestif // prioritize speed.
+	if typ == Integer || typ == HexaDecimal {
+		base, msg := 10, "number integer"
+		if typ == HexaDecimal {
+			base, msg = 0, "hexa-decimal number"
 		}
 
-		return float64(num), nil
+		num, err := strconv.ParseInt(text, base, 64)
+		if err == nil {
+			return num, nil
+		} else if !errors.Is(err, strconv.ErrRange) {
+			return nil, NewErrDecode(msg,
+				d.position(), typ, token, nil, err)
+		}
+
+		if typ == HexaDecimal {
+			text += "p0"
+		}
+		value, err := strconv.ParseFloat(text, 64)
+		if err != nil {
+			return nil, NewErrDecode(msg,
+				d.position(), typ, token, nil, err)
+		}
+
+		return value, nil
 	}
 
 	num, err := strconv.ParseFloat(text, 64)
 	if err != nil {
-		msg := "number integer"
-		if typ == Decimal {
-			msg = "number decimal"
-		}
-
-		return nil, NewErrDecode(msg,
-			d.scanner.Position(), typ, token, nil, nil)
+		return nil, NewErrDecode("number decimal",
+			d.position(), typ, token, nil, err)
 	}
 
 	return num, nil
 }
 
 // decodeNumberPrecise decodes a JSON number token into an any value with
-// precise representation using big.Int or big.Float. It returns the decoded
+// precise representation using big.Int or big.Rat. It returns the decoded
 // value or an error if the token cannot be parsed correctly.
 func (d *Decoder) decodeNumberPrecise(
 	typ byte, token []byte,
 ) (any, error) {
 	text := viewString(token)
 	if typ == Decimal {
-		num, ok := new(big.Float).SetString(text)
-		if !ok {
-			return nil, NewErrDecode("number decimal",
-				d.scanner.Position(), typ, token, nil, nil)
+		if num, ok := new(big.Rat).SetString(text); ok {
+			return num, nil
 		}
 
-		return num, nil
+		return nil, NewErrDecode("number decimal",
+			d.position(), typ, token, nil, nil)
 	}
 
 	base, msg := 10, "number integer"
@@ -886,7 +989,7 @@ func (d *Decoder) decodeNumberPrecise(
 	num, ok := new(big.Int).SetString(text, base)
 	if !ok {
 		return nil, NewErrDecode(msg,
-			d.scanner.Position(), typ, token, nil, nil)
+			d.position(), typ, token, nil, nil)
 	}
 
 	return num, nil
@@ -925,7 +1028,7 @@ func (d *Decoder) decodeValueAny() (any, error) {
 			normcomplex(viewString(token)), 128)
 		if err != nil {
 			return nil, NewErrDecode("complex number",
-				d.scanner.Position(), typ, token, nil, err)
+				d.position(), typ, token, nil, err)
 		}
 
 		return num, nil
@@ -940,7 +1043,7 @@ func (d *Decoder) decodeValueAny() (any, error) {
 		return math.NaN(), nil
 	default:
 		return nil, NewErrDecode("unknown",
-			d.scanner.Position(), typ, token, nil, nil)
+			d.position(), typ, token, nil, nil)
 	}
 }
 
@@ -975,7 +1078,7 @@ func (d *Decoder) decodeMap(v reflect.Value) error {
 	kt := t.Key()
 	if kt.Kind() != reflect.String {
 		return NewErrDecode("map key",
-			d.scanner.Position(), ObjectStart, nil, t, nil)
+			d.position(), ObjectStart, nil, t, nil)
 	}
 	if v.IsNil() {
 		v.Set(reflect.MakeMap(t))
@@ -1140,7 +1243,7 @@ func (d *Decoder) decodeSliceAny() ([]any, error) {
 				normcomplex(viewString(token)), 128)
 			if err != nil {
 				return nil, NewErrDecode("complex number",
-					d.scanner.Position(), typ, token, nil, err)
+					d.position(), typ, token, nil, err)
 			}
 			s = append(s, num)
 

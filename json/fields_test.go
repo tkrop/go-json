@@ -57,6 +57,16 @@ type mapFieldsAliasCollision struct {
 	Underscore string `json:"first_name"`
 }
 
+type mapFieldsMixedCase struct {
+	ID    string
+	Other string `json:",case:ignore"`
+}
+
+type mapFieldsMixedCaseCollision struct {
+	ID    string
+	Other string `json:"id,case:ignore"`
+}
+
 // _ is used to ensure that mapFieldsLocal can be instantiated without errors.
 // This prevents the compiler from complaining about an unused type.
 var _ = mapFieldsLocal{hidden: ""}
@@ -121,6 +131,44 @@ var fieldsLookupTestCases = map[string]fieldsLookupParams{
 	"field-name-plain-case-sensitive": {
 		typ:  reflect.TypeOf(mapFieldsLocal{}),
 		name: "plain",
+	},
+	"case-sensitive-canonical-name": {
+		typ:  reflect.TypeOf(mapFieldsMixedCase{}),
+		name: "id",
+	},
+	"case-sensitive-exact-canonical-name": {
+		typ:         reflect.TypeOf(mapFieldsMixedCase{}),
+		name:        "ID",
+		expectFound: true,
+	},
+	"case-sensitive-normalized-canonical-name": {
+		typ:  reflect.TypeOf(mapFieldsMixedCase{}),
+		mode: json.SkipDelims,
+		name: "i-d",
+	},
+	"case-sensitive-exact-normalized-name": {
+		typ:         reflect.TypeOf(mapFieldsMixedCase{}),
+		mode:        json.SkipDelims,
+		name:        "I-D",
+		expectFound: true,
+	},
+	"case-sensitive-primary-collision": {
+		typ:         reflect.TypeOf(mapFieldsMixedCaseCollision{}),
+		name:        "ID",
+		expectFound: true,
+	},
+	"case-ignore-canonical-collision": {
+		typ:         reflect.TypeOf(mapFieldsMixedCaseCollision{}),
+		name:        "Id",
+		expectIndex: 1,
+		expectFound: true,
+	},
+	"case-ignore-normalized-canonical-collision": {
+		typ:         reflect.TypeOf(mapFieldsMixedCaseCollision{}),
+		mode:        json.SkipDelims,
+		name:        "I_d",
+		expectIndex: 1,
+		expectFound: true,
 	},
 	"field-name-unexported-excluded": {
 		typ:  reflect.TypeOf(mapFieldsLocal{}),

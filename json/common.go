@@ -19,35 +19,52 @@ const (
 	// for the lifetime of the escaped data structure.
 	Retain Mode = 0x0001
 
-	// Strict forces the scanner to strictly follow the JSON5 specification and
-	// throw errors on any non-standard input.
+	// Json forces the scanner to strictly follow the JSON grammar throwing
+	// errors on any non-standard input.
+	//
+	// Note: the mode can be combined with the Lossless, Relaxed, and Extended
+	// mode, each overriding the JSON-specific restrictions in their area.
+	Json Mode = 0x0080
+	// Json5 forces the scanner to strictly follow the JSON5 grammar throwing
+	// errors on any non-standard input.
+	//
+	// Note: the mode can be combined with the Lossless, Relaxed, and Extended
+	// mode, each overriding the JSON5-specific restrictions in their area.
+	Json5 Mode = 0x0000
+
+	// Strict forces the scanner to strictly follow the JSON5 grammar throwing
+	// errors on any non-standard input.
 	Strict Mode = 0x0000
-	// Relaxed enables the scanner to accept a more relaxed JSON5 input with
-	// missing quotes around object keys and missing value tokens evaluated to
-	// zero values without throwing errors.
-	Relaxed Mode = 0x0010
-	// Extended enables the scanner to accept additional non-standard JSON5
-	// input, e.g. parsing of complex numbers.
-	Extended Mode = 0x0020
+	// Lossless enables the scanner to perform lossless decoding of the input.
+	// The scanner will emit additional whitespace and comment tokens to expose
+	// the exact formatting of the input.
+	Lossless Mode = 0x0010
+	// Relaxed enables the scanner to accept a more relaxed input supporting
+	// missing quotes, keys, and values, as well as literal and escaped line
+	// breaks in strings.
+	Relaxed Mode = 0x0020
+	// Extended enables the scanner to accept extended values such as complex
+	// numbers.
+	Extended Mode = 0x0040
 
-	// Json forces a strict standard JSON decoding. While the `Scanner` still
-	// tokenizes with the same lexical behavior as `Strict`, the decoder is
-	// enforcing the strict standard JSON-specific rules (not well tested,
-	// yet).
-	Json Mode = 0x0040
-
-	// Native forces the decoder to use native Go types for numbers when the
-	// target type is any.
+	// Native decodes numbers targeting `any` using native Go types. Integers
+	// and hexadecimal values decode into int64 when in range, falling back to
+	// float64 otherwise. Decimal values decode into float64. Floating-point
+	// values may be rounded, if necessary. Values outside the float64 range
+	// produce an error.
 	Native Mode = 0x0000
-	// Precise forces the decoder to use arbitrary precision types for numbers
-	// when the target type is any.
+	// Precise decodes numbers targeting `any` as arbitrary precision types.
+	// Integer and hexadecimal values decode into big.Int, while decimals
+	// decode into big.Rat for exact numeric values. Decimal formatting and
+	// negative zero signs are not preserved. Extreme exponents may require
+	// substantial resources or produce an error.
 	Precise Mode = 0x0100
 
-	// IgnoreCase allows the decoder to perform case-insensitive matching when
-	// comparing object keys. This is often used in legacy JSON decoders.
+	// IgnoreCase enables case-insensitive matching for object keys. It is
+	// disabled by default. The `case:ignore` tag can opt individual fields in.
 	IgnoreCase Mode = 0x1000
-	// SkipDelims allows the decoder to skip hyphens and underscores when
-	// comparing object keys.
+	// SkipDelims enables skipping hyphens and underscores when matching object
+	// keys. It is disabled by default.
 	SkipDelims Mode = 0x2000
 )
 
@@ -89,7 +106,7 @@ const (
 	Zero byte = 'z'
 )
 
-// Special JSON token types for scanning.
+// Special JSON token types for scanning numbers.
 const (
 	// NaN `N` - the literal NaN token.
 	NaN byte = 'N'
@@ -103,8 +120,14 @@ const (
 	Complex byte = 'c'
 	// HexaDecimal `x` - the literal hexadecimal token.
 	HexaDecimal byte = 'x'
+)
+
+// Special JSON token types for scanning end-of-file and errors.
+const (
 	// EOF `\0` - the end of a token stream.
 	EOF byte = 0x00
+	// ERROR `E` - an error token.
+	ERROR byte = 'E'
 )
 
 // ScanContext provides the scanner with a context state, telling it about

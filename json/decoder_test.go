@@ -24,18 +24,34 @@ import (
 
 // newDecoderParams holds parameters for TestDecNew.
 type newDecoderParams struct {
+	call   func([]byte) *Decoder
 	size   int
 	expect int
 }
 
-// newDecoderTestCases defines test cases for testing the NewDecoder and
-// NewDecoderBuffer functions, including default buffer size, custom buffer
-// size, and minimum buffer size.
+// newDecoderTestCases defines test cases for the three public decoder
+// constructors that create buffered decoders.
 var newDecoderTestCases = map[string]newDecoderParams{
-	"default": {expect: 4096},
-	"custom":  {size: 256, expect: 256},
-	"max":     {size: 8192, expect: 8192},
-	"min":     {size: 1, expect: 1},
+	"reader": {
+		call: func(_ []byte) *Decoder {
+			return NewDecoderReader(strings.NewReader(""))
+		},
+		expect: 4096,
+	},
+	"buffer": {
+		call: func(buffer []byte) *Decoder {
+			return NewDecoderBuffer(buffer)
+		},
+		size:   512,
+		expect: 512,
+	},
+	"source": {
+		call: func(buffer []byte) *Decoder {
+			return NewDecoderSource(strings.NewReader(""), buffer)
+		},
+		size:   256,
+		expect: 256,
+	},
 }
 
 // TestNewDecoder tests the NewDecoder and NewDecoderBuffer functions to ensure
@@ -46,19 +62,15 @@ func TestNewDecoder(t *testing.T) {
 	test.Map(t, newDecoderTestCases).
 		Run(func(t test.Test, p newDecoderParams) {
 			// When
-			var decoder *Decoder
-			if p.size == 0 {
-				decoder = NewDecoderReader(strings.NewReader(""))
-			} else {
-				decoder = NewDecoderSource(
-					strings.NewReader(""), make([]byte, p.size))
-			}
+			decoder := p.call(make([]byte, p.size))
 
 			// Then
 			require.NotNil(t, decoder)
 			assert.NotNil(t, decoder.state)
-			assert.Equal(t, p.expect, cap(
-				test.Cast[*scanner](decoder.scanner).reader.buffer))
+
+			assert.Equal(t, p.expect, cap(test.Cast[*scanner](
+				test.Cast[*CodeScanner](decoder.scanner).scanner).
+				reader.buffer))
 		})
 }
 
@@ -121,10 +133,12 @@ type decDecodeParams struct {
 	input  string
 	tokens []Token
 	pos    []Position
+	setup  mock.SetupFunc
 	output any
 	expect any
 	error  error
 	check  func(t test.Test, output any)
+	next   error
 }
 
 // DecodeMode checks whether the given mode is enabled by the decoder
@@ -307,11 +321,101 @@ var decDecodeTestCases = map[string]decDecodeParams{
 	},
 
 	// Numeric targets.
-	"float64-any": {
+	"integer-any": {
 		mode: Json, input: `3`,
 		tokens: []Token{{ctx: RootValue, typ: Integer, token: "3"}},
 		output: new(any),
+		expect: test.Ptr[any](int64(3)),
+	},
+	"integer-any-precise-value": {
+		mode: Json, input: `9007199254740993`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "9007199254740993",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](int64(9007199254740993)),
+	},
+	"integer-any-int64-max": {
+		mode: Json, input: `9223372036854775807`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "9223372036854775807",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](int64(9223372036854775807)),
+	},
+	"integer-any-int64-min": {
+		mode: Json, input: `-9223372036854775808`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "-9223372036854775808",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](int64(-9223372036854775808)),
+	},
+	"integer-any-rounded-above-int64": {
+		mode: Json, input: `9223372036854775808`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "9223372036854775808",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(9223372036854775808)),
+	},
+	"integer-any-rounded-uint64-max": {
+		mode: Json, input: `18446744073709551615`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "18446744073709551615",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(18446744073709551616)),
+	},
+	"integer-any-above-uint64": {
+		mode: Json, input: `18446744073709551616`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "18446744073709551616",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(18446744073709551616)),
+	},
+	"integer-any-rounded": {
+		mode: Json, input: `18446744073709551617`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "18446744073709551617",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(18446744073709551616)),
+	},
+	"integer-any-rounded-negative": {
+		mode: Json, input: `-9223372036854775809`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "-9223372036854775809",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(-9223372036854775808)),
+	},
+	"integer-any-rounded-positive-sign": {
+		mode: Strict, input: `+9223372036854775808`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "+9223372036854775808",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(9223372036854775808)),
+	},
+	"decimal-any": {
+		mode: Json, input: `3.0`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "3.0"}},
+		output: new(any),
 		expect: test.Ptr[any](float64(3)),
+	},
+	"decimal-any-fraction": {
+		mode: Json, input: `0.1`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "0.1"}},
+		output: new(any),
+		expect: test.Ptr[any](float64(0.1)),
+	},
+	"decimal-any-underflow": {
+		mode: Json, input: `1e-1000`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "1e-1000"}},
+		output: new(any),
+		expect: test.Ptr[any](float64(0)),
 	},
 	"float64": {
 		mode: Json, input: `1`,
@@ -352,16 +456,100 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		expect: test.Ptr[any](big.NewInt(9007199254740993)),
 	},
+	"integer-precise-any-above-uint64": {
+		mode: Json | Precise, input: `18446744073709551616`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "18446744073709551616",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](new(big.Int).Lsh(big.NewInt(1), 64)),
+	},
+	"decimal-precise-any-large-mantissa": {
+		mode: Json | Precise, input: `18446744073709551617.0`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "18446744073709551617.0",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](new(big.Rat).SetInt(
+			new(big.Int).Add(
+				new(big.Int).SetUint64(18446744073709551615), big.NewInt(2)),
+		)),
+	},
+	"decimal-precise-any-fraction": {
+		mode: Json | Precise, input: `0.1`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "0.1"}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(1, 10)),
+	},
+	"decimal-precise-any-zero-exponent": {
+		mode: Json | Precise, input: `0e1000001`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "0e1000001",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(0, 1)),
+	},
+	"decimal-precise-any-negative": {
+		mode: Json | Precise, input: `-0.0123`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "-0.0123"}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(-123, 10000)),
+	},
+	"decimal-precise-any-positive-exponent": {
+		mode: Json | Precise, input: `1.25e+3`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "1.25e+3"}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(1250, 1)),
+	},
+	"decimal-precise-any-negative-exponent": {
+		mode: Json | Precise, input: `1.25e-3`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "1.25e-3"}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(1, 800)),
+	},
+	"decimal-precise-any-leading-dot": {
+		mode: Strict | Precise, input: `.5`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: ".5"}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(1, 2)),
+	},
+	"decimal-precise-any-trailing-dot": {
+		mode: Strict | Precise, input: `1.`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "1."}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(1, 1)),
+	},
+	"decimal-precise-any-negative-zero": {
+		mode: Json | Precise, input: `-0.0`,
+		tokens: []Token{{ctx: RootValue, typ: Decimal, token: "-0.0"}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewRat(0, 1)),
+	},
 	"hexa-decimal-precise-any": {
 		mode:  Strict | Precise,
 		input: `0xFFFFFFFFFFFFFFFF`,
 		tokens: []Token{{
-			ctx: RootValue, typ: HexaDecimal,
-			token: "0xFFFFFFFFFFFFFFFF",
+			ctx: RootValue, typ: HexaDecimal, token: "0xFFFFFFFFFFFFFFFF",
 		}},
 		output: new(any),
 		expect: test.Ptr[any](test.Okay(
 			new(big.Int).SetString("FFFFFFFFFFFFFFFF", 16))),
+	},
+	"hexa-decimal-precise-any-above-uint64": {
+		mode: Strict | Precise, input: `0x10000000000000000`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x10000000000000000",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](new(big.Int).Lsh(big.NewInt(1), 64)),
+	},
+	"hexa-decimal-precise-any-negative": {
+		mode: Strict | Precise, input: `-0x8000000000000000`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "-0x8000000000000000",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](big.NewInt(-9223372036854775808)),
 	},
 	"object-precise-any": {
 		mode:  Json | Precise,
@@ -370,10 +558,7 @@ var decDecodeTestCases = map[string]decDecodeParams{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "integer"},
 			{ctx: ObjectColon, typ: Colon, token: ":"},
-			{
-				ctx: ObjectValue, typ: Integer,
-				token: "9007199254740993",
-			},
+			{ctx: ObjectValue, typ: Integer, token: "9007199254740993"},
 			{ctx: ObjectKey, typ: Comma, token: ","},
 			{ctx: ObjectKey, typ: String, token: "decimal"},
 			{ctx: ObjectColon, typ: Colon, token: ":"},
@@ -383,7 +568,7 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		expect: test.Ptr[any](map[string]any{
 			"integer": big.NewInt(9007199254740993),
-			"decimal": test.Okay((&big.Float{}).SetString("1.5")),
+			"decimal": big.NewRat(3, 2),
 		}),
 	},
 	"array-precise-any": {
@@ -391,10 +576,7 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		input: `[9007199254740993,1.5]`,
 		tokens: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
-			{
-				ctx: ArrayValue, typ: Integer,
-				token: "9007199254740993",
-			},
+			{ctx: ArrayValue, typ: Integer, token: "9007199254740993"},
 			{ctx: ArrayValue, typ: Comma, token: ","},
 			{ctx: ArrayValue, typ: Decimal, token: "1.5"},
 			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
@@ -402,8 +584,40 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		expect: test.Ptr[any]([]any{
 			big.NewInt(9007199254740993),
-			test.Okay((&big.Float{}).SetString("1.5")),
+			big.NewRat(3, 2),
 		}),
+	},
+	"object-array-rounded-any": {
+		mode: Json, input: `{"value":[9223372036854775809]}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "value"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Integer, token: "9223372036854775809"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		output: new(any),
+		expect: test.Ptr[any](map[string]any{
+			"value": []any{float64(9223372036854775808)},
+		}),
+	},
+	"struct-rounded-any": {
+		mode: Json, input: `{"value":18446744073709551617}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "value"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "18446744073709551617"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		output: new(struct {
+			Value any `json:"value"`
+		}),
+		expect: &struct {
+			Value any `json:"value"`
+		}{Value: float64(18446744073709551616)},
 	},
 
 	// Hex numeric target.
@@ -411,7 +625,51 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		mode: Strict, input: `0xFF`,
 		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "0xFF"}},
 		output: new(any),
-		expect: test.Ptr[any](float64(255)),
+		expect: test.Ptr[any](int64(255)),
+	},
+	"hex-any-above-uint64": {
+		mode: Strict, input: `0x10000000000000000`, output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x10000000000000000",
+		}},
+		expect: test.Ptr[any](float64(18446744073709551616)),
+	},
+	"hex-any-below-int64": {
+		mode: Strict, input: `-0x8000000000000001`, output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "-0x8000000000000001",
+		}},
+		expect: test.Ptr[any](float64(-9223372036854775808)),
+	},
+	"hex-any-rounded-uint64-max": {
+		mode: Strict, input: `0xFFFFFFFFFFFFFFFF`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0xFFFFFFFFFFFFFFFF",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(18446744073709551616)),
+	},
+	"hex-any-rounded": {
+		mode: Strict, input: `0x10000000000000001`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x10000000000000001",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(18446744073709551616)),
+	},
+	"hex-any-rounded-positive-sign": {
+		mode: Strict, input: `+0x8000000000000000`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "+0x8000000000000000",
+		}},
+		output: new(any),
+		expect: test.Ptr[any](float64(9223372036854775808)),
+	},
+	"hex-any-negative": {
+		mode: Strict, input: `-0x10`,
+		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "-0x10"}},
+		output: new(any),
+		expect: test.Ptr[any](int64(-16)),
 	},
 	"hex-int": {
 		mode: Strict, input: `0x10`,
@@ -419,17 +677,77 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(int),
 		expect: test.Ptr(16),
 	},
+	"hex-int64-max": {
+		mode: Strict, input: `0x7FFFFFFFFFFFFFFF`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x7FFFFFFFFFFFFFFF",
+		}},
+		output: new(int64),
+		expect: test.Ptr(int64(9223372036854775807)),
+	},
+	"hex-int64-min": {
+		mode: Strict, input: `-0x8000000000000000`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "-0x8000000000000000",
+		}},
+		output: new(int64),
+		expect: test.Ptr(int64(-9223372036854775808)),
+	},
 	"hex-uint": {
 		mode: Strict, input: `0x10`,
 		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "0x10"}},
 		output: new(uint),
 		expect: test.Ptr(uint(16)),
 	},
+	"hex-uint64-max": {
+		mode: Strict, input: `0xFFFFFFFFFFFFFFFF`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0xFFFFFFFFFFFFFFFF",
+		}},
+		output: new(uint64),
+		expect: test.Ptr(uint64(18446744073709551615)),
+	},
+	"hex-uint64-above-int64": {
+		mode: Strict, input: `0x8000000000000000`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x8000000000000000",
+		}},
+		output: new(uint64),
+		expect: test.Ptr(uint64(9223372036854775808)),
+	},
+	"hex-uint64-positive-sign": {
+		mode: Strict, input: `+0x10`,
+		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "+0x10"}},
+		output: new(uint64),
+		expect: test.Ptr(uint64(16)),
+	},
 	"hex-float64": {
 		mode: Strict, input: `0x10`,
 		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "0x10"}},
 		output: new(float64),
 		expect: test.Ptr(float64(16)),
+	},
+	"hex-float64-above-int64": {
+		mode: Strict, input: `0x8000000000000000`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x8000000000000000",
+		}},
+		output: new(float64),
+		expect: test.Ptr(float64(9223372036854775808)),
+	},
+	"hex-float32-negative": {
+		mode: Strict, input: `-0x10`,
+		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "-0x10"}},
+		output: new(float32),
+		expect: test.Ptr(float32(-16)),
+	},
+	"hex-float64-rounded": {
+		mode: Strict, input: `0x20000000000001`,
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x20000000000001",
+		}},
+		output: new(float64),
+		expect: test.Ptr(float64(9007199254740992)),
 	},
 
 	// Complex target.
@@ -496,6 +814,104 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		tokens: []Token{{ctx: RootValue, typ: Plain, token: "hello"}},
 		output: new(any),
 		expect: test.Ptr[any]("hello"),
+	},
+	"comment-joined-plain": {
+		mode: Mock | Relaxed, input: `{"key":hel/* between */lo}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "key"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Plain, token: "hel lo"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		output: new(map[string]string),
+		expect: &map[string]string{"key": "hel lo"},
+	},
+	"comment-joined-numeric-plain": {
+		mode: Mock | Relaxed, input: `[1/* between */word]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Plain, token: "1 word"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+		output: new([]string),
+		expect: &[]string{"1 word"},
+	},
+	"comment-joined-integer": {
+		mode: Mock | Relaxed, input: `[1/* between */2]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Integer, token: "12"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+		output: new([]int),
+		expect: &[]int{12},
+	},
+	"comment-joined-decimal-next": {
+		mode: Mock | Relaxed, input: `[1/* between */2.5]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Decimal, token: "12.5"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+		output: new([]float64),
+		expect: &[]float64{12.5},
+	},
+	"comment-joined-complex-next": {
+		mode: Mock | Relaxed | Extended, input: `[1/* between */2+3i]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Complex, token: "12+3i"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+		output: new([]complex128),
+		expect: &[]complex128{12 + 3i},
+	},
+	"comment-joined-special-number-text": {
+		mode: Mock | Relaxed, input: `NaN/* between */word`,
+		tokens: []Token{{
+			ctx: RootValue, typ: Plain, token: "NaN word",
+		}},
+		output: new(string),
+		expect: test.Ptr("NaN word"),
+	},
+	"comment-lookahead-object-colon": {
+		mode: Mock | Relaxed, input: `{"key" 1/* between */2}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "key"},
+			{ctx: ObjectColon, typ: Integer, token: "12"},
+		},
+		pos:    []Position{{Byte: 22, Char: 14}},
+		output: new(map[string]int),
+		error: NewErrState("object colon", Position{Byte: 22, Char: 14},
+			Integer, []byte("12")),
+	},
+	"comment-followed-by-delimiter": {
+		mode: Mock | Relaxed, input: `[hello/* between */,world]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Plain, token: "hello"},
+			{ctx: ArrayValue, typ: Comma, token: ","},
+			{ctx: ArrayValue, typ: Plain, token: "world"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+		output: new([]string),
+		expect: &[]string{"hello", "world"},
+	},
+	"comment-lookahead-root-end": {
+		mode:  Mock | Relaxed,
+		input: `{} hello/* between */world`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+			{ctx: RootEnd, typ: Plain, token: "hello world"},
+		},
+		pos:    []Position{{Byte: 26, Char: 18}},
+		output: new(map[string]any),
+		expect: test.Ptr(map[string]any{}),
+		next: NewErrState("root end", Position{Byte: 26, Char: 18},
+			Plain, []byte("hello world")),
 	},
 	"quote-string": {
 		mode: Strict, input: `'hello'`,
@@ -601,8 +1017,8 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		},
 		output: new(any),
 		expect: test.Ptr[any](map[string]any{
-			"a": float64(1),
-			"b": map[string]any{"c": float64(2)},
+			"a": int64(1),
+			"b": map[string]any{"c": int64(2)},
 		}),
 	},
 	"object-map-string": {
@@ -644,8 +1060,8 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		},
 		output: &map[string]any{},
 		expect: &map[string]any{
-			"a": float64(1), "b": false, "c": []any{
-				float64(1), float64(2), "three",
+			"a": int64(1), "b": false, "c": []any{
+				int64(1), float64(2), "three",
 			},
 		},
 	},
@@ -899,7 +1315,7 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		expect: test.Ptr[any](map[string]any{
 			"a": true, "b": false, "c": nil, "d": "str",
-			"e": []any{float64(1)},
+			"e": []any{int64(1)},
 		}),
 	},
 	"object-decimal-any": {
@@ -941,7 +1357,7 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		},
 		output: new(any),
 		expect: test.Ptr[any](map[string]any{
-			"h": float64(255), "c": complex(1, 2),
+			"h": int64(255), "c": complex(1, 2),
 			"i": math.Inf(1), "ni": math.Inf(-1),
 		}),
 	},
@@ -982,6 +1398,44 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		},
 		output: new(map[string]int),
 		expect: test.Ptr(map[string]int{"name": 0}),
+	},
+	"object-key-strict-identifier": {
+		mode:  Strict,
+		input: `{name:0}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "name"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		output: new(map[string]int),
+		expect: test.Ptr(map[string]int{"name": 0}),
+	},
+	"object-key-strict-identifier-continuation": {
+		mode:  Strict,
+		input: `{_name2$:0}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "_name2$"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		output: new(map[string]int),
+		expect: test.Ptr(map[string]int{"_name2$": 0}),
+	},
+	"error-object-key-strict-hyphen": {
+		mode:  Strict,
+		input: `{foo-bar:0}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR, token: ""},
+		},
+		pos:    []Position{{Byte: 1}},
+		output: new(map[string]int),
+		error: decodeError("object key", Position{Byte: 1},
+			ERROR, "", nil, nil),
 	},
 	"object-plain-key-value": {
 		mode:  Relaxed,
@@ -1344,9 +1798,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		},
 		output: new(any),
 		expect: test.Ptr[any]([]any{
-			true, false, nil, "str", float64(1), float64(1.5),
-			map[string]any{"a": float64(1)},
-			[]any{float64(2)},
+			true, false, nil, "str", int64(1), float64(1.5),
+			map[string]any{"a": int64(1)},
+			[]any{int64(2)},
 		}),
 	},
 	"array-extended-any": {
@@ -1365,7 +1819,7 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		},
 		output: new(any),
 		expect: test.Ptr[any]([]any{
-			float64(255), complex(1, 2), math.Inf(1), math.Inf(-1),
+			int64(255), complex(1, 2), math.Inf(1), math.Inf(-1),
 		}),
 	},
 
@@ -1404,6 +1858,59 @@ var decDecodeTestCases = map[string]decDecodeParams{
 			require.True(t, ok)
 			assert.True(t, math.IsNaN(f))
 		},
+	},
+
+	// Errors in remaining object, array, root, and state-end branches.
+	"error-object-value-scanner": {
+		mode: Mock | Json, output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "key"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: ERROR, token: "bad"},
+		},
+		error: decodeError("object value", Position{}, ERROR, "bad", nil, nil),
+	},
+	"error-array-value-scanner": {
+		mode: Mock | Json, output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: ERROR, token: "bad"},
+		},
+		error: decodeError("array value", Position{}, ERROR, "bad", nil, nil),
+	},
+	"error-array-value-comma": {
+		mode: Mock | Json, output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Comma, token: ","},
+		},
+		error: decodeError("array value", Position{}, Comma, ",", nil, nil),
+	},
+	"error-json-hex-root": {
+		mode: Mock | Json, output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: HexaDecimal, token: "0x10"},
+		},
+		error: decodeError("value", Position{}, HexaDecimal, "0x10", nil, nil),
+	},
+	"error-json-complex-array": {
+		mode: Mock | Json, output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Complex, token: "1+2i"},
+		},
+		error: decodeError("array value", Position{}, Complex, "1+2i", nil, nil),
+	},
+	"error-json-complex-object-value": {
+		mode: Mock | Json, output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "key"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Complex, token: "1+2i"},
+		},
+		error: decodeError("object value", Position{}, Complex, "1+2i", nil, nil),
 	},
 
 	// Errors for JSON5 string tokens in strict JSON mode.
@@ -1515,8 +2022,19 @@ var decDecodeTestCases = map[string]decDecodeParams{
 			{ctx: RootValue, typ: Integer, token: "1"},
 			{ctx: RootEnd, typ: EOF},
 		},
+		setup:  CallScannerError(assert.AnError),
 		output: new(int),
 		error:  fmt.Errorf("scanner error: %w", assert.AnError),
+	},
+	"error-decode-state-end-no-error": {
+		mode: Mock | Json,
+		tokens: []Token{
+			{ctx: RootValue, typ: Integer, token: "1"},
+			{ctx: RootEnd, typ: EOF},
+		},
+		setup:  CallScannerError(nil),
+		output: new(int),
+		error:  NewErrState("root end", Position{}, EOF, nil),
 	},
 	"error-decode-map-value": {
 		mode: Json, input: `{"a":{}}`, output: &map[string]int{},
@@ -1621,7 +2139,22 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		pos:    []Position{{}},
 		error: decodeError("number integer", Position{}, Integer,
-			"not-an-integer", nil, nil),
+			"not-an-integer", nil, &strconv.NumError{
+				Func: "ParseInt", Num: "not-an-integer", Err: strconv.ErrSyntax,
+			}),
+	},
+	"error-integer-any-rounded-overflow": {
+		mode: Json, input: "1" + strings.Repeat("0", 309),
+		output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: Integer, token: "1" + strings.Repeat("0", 309),
+		}},
+		pos: []Position{{Byte: 310}},
+		error: decodeError("number integer", Position{Byte: 310}, Integer,
+			"1"+strings.Repeat("0", 309), nil, &strconv.NumError{
+				Func: "ParseFloat", Num: "1" + strings.Repeat("0", 309),
+				Err: strconv.ErrRange,
+			}),
 	},
 	"error-integer-precise-any-parse": {
 		mode: Mock | Json | Precise,
@@ -1643,6 +2176,87 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		error: decodeError("number decimal", Position{}, Decimal,
 			"not-a-decimal", nil, nil),
 	},
+	"error-decimal-precise-any-infinity": {
+		mode: Mock | Json | Precise,
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "+Inf",
+		}},
+		output: new(any),
+		pos:    []Position{{}},
+		error: decodeError("number decimal", Position{}, Decimal,
+			"+Inf", nil, nil),
+	},
+	"error-decimal-precise-any-exponent": {
+		mode: Json | Precise, input: `1e1000000000`, output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "1e1000000000",
+		}},
+		pos: []Position{{Byte: 12}},
+		error: decodeError("number decimal", Position{Byte: 12},
+			Decimal, "1e1000000000", nil, nil),
+	},
+	"error-decimal-precise-any-limit-exponent": {
+		mode: Json | Precise, input: `1e1000001`,
+		output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "1e1000001",
+		}},
+		pos: []Position{{Byte: 9}},
+		error: decodeError("number decimal", Position{Byte: 9},
+			Decimal, "1e1000001", nil, nil),
+	},
+	"error-decimal-precise-any-limit-negative-exponent": {
+		mode: Json | Precise, input: `1e-1000001`,
+		output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "1e-1000001",
+		}},
+		pos: []Position{{Byte: 10}},
+		error: decodeError("number decimal", Position{Byte: 10},
+			Decimal, "1e-1000001", nil, nil),
+	},
+	"error-array-decimal-precise-limit-exponent": {
+		mode: Json | Precise, input: `[1e1000001]`,
+		output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Decimal, token: "1e1000001"},
+		},
+		pos: []Position{{Byte: 10}},
+		error: decodeError("number decimal", Position{Byte: 10},
+			Decimal, "1e1000001", nil, nil),
+	},
+	"error-decimal-precise-any-negative-exponent": {
+		mode: Json | Precise, input: `1e-1000000000`,
+		output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "1e-1000000000",
+		}},
+		pos: []Position{{Byte: 13}},
+		error: decodeError("number decimal", Position{Byte: 13},
+			Decimal, "1e-1000000000", nil, nil),
+	},
+	"error-decimal-precise-any-negative-value-exponent": {
+		mode: Json | Precise, input: `-1e-1000000000`,
+		output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: Decimal, token: "-1e-1000000000",
+		}},
+		pos: []Position{{Byte: 14}},
+		error: decodeError("number decimal", Position{Byte: 14},
+			Decimal, "-1e-1000000000", nil, nil),
+	},
+	"error-array-decimal-precise-negative-exponent": {
+		mode: Json | Precise, input: `[1e-1000000000]`,
+		output: new(any),
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Decimal, token: "1e-1000000000"},
+		},
+		pos: []Position{{Byte: 14}},
+		error: decodeError("number decimal", Position{Byte: 14},
+			Decimal, "1e-1000000000", nil, nil),
+	},
 	"error-hex-interface-methods": {
 		mode: Strict, input: `0xFF`, output: new(error),
 		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "0xFF"}},
@@ -1658,7 +2272,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		pos:    []Position{{}},
 		error: decodeError("hexa-decimal number", Position{},
-			HexaDecimal, "0x", nil, nil),
+			HexaDecimal, "0x", nil, &strconv.NumError{
+				Func: "ParseInt", Num: "0x", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-complex-interface-methods": {
 		mode: Extended, input: `1+2i`, output: new(error),
@@ -1745,12 +2361,92 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		error: decodeError("hexa-decimal number int overflow", Position{Byte: 4},
 			HexaDecimal, "0xFF", reflect.TypeOf(int8(0)), nil),
 	},
+	"error-hex-int64-overflow": {
+		mode: Strict, input: `0x8000000000000000`, output: new(int64),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x8000000000000000",
+		}},
+		pos: []Position{{Byte: 18}},
+		error: decodeError("hexa-decimal number int overflow",
+			Position{Byte: 18}, HexaDecimal, "0x8000000000000000",
+			reflect.TypeOf(int64(0)), &strconv.NumError{
+				Func: "ParseInt", Num: "0x8000000000000000",
+				Err: strconv.ErrRange,
+			}),
+	},
+	"error-hex-int64-negative-overflow": {
+		mode: Strict, input: `-0x8000000000000001`, output: new(int64),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "-0x8000000000000001",
+		}},
+		pos: []Position{{Byte: 19}},
+		error: decodeError("hexa-decimal number int overflow",
+			Position{Byte: 19}, HexaDecimal, "-0x8000000000000001",
+			reflect.TypeOf(int64(0)), &strconv.NumError{
+				Func: "ParseInt", Num: "-0x8000000000000001",
+				Err: strconv.ErrRange,
+			}),
+	},
+	"error-hex-uint64-overflow": {
+		mode: Strict, input: `0x10000000000000000`, output: new(uint64),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal, token: "0x10000000000000000",
+		}},
+		pos: []Position{{Byte: 19}},
+		error: decodeError("hexa-decimal number uint overflow",
+			Position{Byte: 19}, HexaDecimal, "0x10000000000000000",
+			reflect.TypeOf(uint64(0)), &strconv.NumError{
+				Func: "ParseUint", Num: "0x10000000000000000",
+				Err: strconv.ErrRange,
+			}),
+	},
+	"error-hex-uint8-overflow": {
+		mode: Strict, input: `0x100`, output: new(uint8),
+		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "0x100"}},
+		pos:    []Position{{Byte: 5}},
+		error: decodeError("hexa-decimal number uint overflow", Position{Byte: 5},
+			HexaDecimal, "0x100", reflect.TypeOf(uint8(0)), nil),
+	},
+	"error-hex-any-overflow": {
+		mode: Strict, input: "0x1" + strings.Repeat("0", 256),
+		output: new(any),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal,
+			token: "0x1" + strings.Repeat("0", 256),
+		}},
+		pos: []Position{{Byte: 259}},
+		error: decodeError("hexa-decimal number", Position{Byte: 259},
+			HexaDecimal, "0x1"+strings.Repeat("0", 256), nil,
+			&strconv.NumError{
+				Func: "ParseFloat",
+				Num:  "0x1" + strings.Repeat("0", 256) + "p0",
+				Err:  strconv.ErrRange,
+			}),
+	},
+	"error-hex-float32-overflow": {
+		mode:  Strict,
+		input: `0x100000000000000000000000000000000`, output: new(float32),
+		tokens: []Token{{
+			ctx: RootValue, typ: HexaDecimal,
+			token: "0x100000000000000000000000000000000",
+		}},
+		pos: []Position{{Byte: 35}},
+		error: decodeError("hexa-decimal number float", Position{Byte: 35},
+			HexaDecimal, "0x100000000000000000000000000000000",
+			reflect.TypeOf(float32(0)), &strconv.NumError{
+				Func: "ParseFloat",
+				Num:  "0x100000000000000000000000000000000p0",
+				Err:  strconv.ErrRange,
+			}),
+	},
 	"error-hex-uint-negative": {
 		mode: Strict, input: `-0x1`, output: new(uint8),
 		tokens: []Token{{ctx: RootValue, typ: HexaDecimal, token: "-0x1"}},
 		pos:    []Position{{Byte: 4}},
 		error: decodeError("hexa-decimal number uint overflow", Position{Byte: 4},
-			HexaDecimal, "-0x1", reflect.TypeOf(uint8(0)), nil),
+			HexaDecimal, "-0x1", reflect.TypeOf(uint8(0)), &strconv.NumError{
+				Func: "ParseUint", Num: "-0x1", Err: strconv.ErrSyntax,
+			}),
 	},
 
 	// Errors decoding maps.
@@ -1798,7 +2494,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		pos:    []Position{{Byte: 11}},
 		output: new(any),
 		error: decodeError("hexa-decimal number", Position{Byte: 11},
-			HexaDecimal, "0x", nil, nil),
+			HexaDecimal, "0x", nil, &strconv.NumError{
+				Func: "ParseInt", Num: "0x", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-decode-any-integer-parse": {
 		mode: Mock | Json,
@@ -1811,7 +2509,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		pos:    []Position{{}},
 		output: new(any),
 		error: decodeError("number integer", Position{}, Integer,
-			"not-an-integer", nil, nil),
+			"not-an-integer", nil, &strconv.NumError{
+				Func: "ParseInt", Num: "not-an-integer", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-decode-slice-any-integer-parse": {
 		mode: Mock | Json,
@@ -1822,7 +2522,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		pos:    []Position{{}},
 		output: new(any),
 		error: decodeError("number integer", Position{}, Integer,
-			"not-an-integer", nil, nil),
+			"not-an-integer", nil, &strconv.NumError{
+				Func: "ParseInt", Num: "not-an-integer", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-decode-zero-empty-token": {
 		mode:  Mock | Relaxed,
@@ -1906,7 +2608,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		output: new(any),
 		pos:    []Position{{Byte: 11}},
 		error: decodeError("number decimal", Position{Byte: 11},
-			Decimal, "-.", nil, nil),
+			Decimal, "-.", nil, &strconv.NumError{
+				Func: "ParseFloat", Num: "-.", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-decode-slice-any-complex-parse": {
 		mode:  Extended,
@@ -1935,7 +2639,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		pos:    []Position{{Byte: 3}},
 		output: new(any),
 		error: decodeError("hexa-decimal number", Position{Byte: 3},
-			HexaDecimal, "0x", nil, nil),
+			HexaDecimal, "0x", nil, &strconv.NumError{
+				Func: "ParseInt", Num: "0x", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-decode-slice-any-decimal-parse": {
 		mode:  Strict,
@@ -1947,7 +2653,9 @@ var decDecodeTestCases = map[string]decDecodeParams{
 		pos:    []Position{{Byte: 3}},
 		output: new(any),
 		error: decodeError("number decimal", Position{Byte: 3},
-			Decimal, "-.", nil, nil),
+			Decimal, "-.", nil, &strconv.NumError{
+				Func: "ParseFloat", Num: "-.", Err: strconv.ErrSyntax,
+			}),
 	},
 	"error-decode-struct-next": {
 		mode:  Json,
@@ -2203,21 +2911,24 @@ func TestDecDecodeScan(t *testing.T) {
 					steps: []step{{err: assert.AnError}},
 				}, []byte(param.input))
 			}
-			decoder := NewDecoder(NewWrapper(
-				scanner, t, param.tokens, param.pos,
-			)).SetMode(IgnoreCase | SkipDelims).SetMode(param.mode)
+			decoder := NewDecoder(NewTestScanner(
+				NewCodeScanner(scanner), t, param.tokens, param.pos)).
+				SetMode(IgnoreCase | SkipDelims).SetMode(param.mode)
 			output := clone.Clone(param.output)
 
 			// When
 			err := decoder.Decode(output)
-			if err == nil && param.mode&Error != 0 {
+			if err == nil && (param.next != nil || param.mode&Error != 0) {
 				_, _, err = decoder.Next()
 			}
 
 			// Then
-			test.Cast[*Wrapper](decoder.scanner).Validate()
+			test.Cast[*testScanner](decoder.scanner).Validate()
 			if param.error != nil {
 				assert.Equal(t, param.error, err)
+			} else if param.next != nil {
+				assert.Equal(t, param.next, err)
+				assert.Equal(t, param.expect, output)
 			} else if param.check != nil {
 				require.NoError(t, err)
 				param.check(t, output)
@@ -2241,12 +2952,17 @@ func TestDecDecodeMock(t *testing.T) {
 			for _, token := range param.tokens {
 				setup = append(setup, CallScannerNext(token))
 			}
-			var decodeErr *DecodeError
-			if errors.As(param.error, &decodeErr) {
-				setup = append(setup, CallScannerPosition(Position{}))
+			if param.setup != nil {
+				setup = append(setup, param.setup)
 			}
-			if param.mode&Error != 0 {
-				setup = append(setup, CallScannerError(assert.AnError))
+			var decodeErr *DecodeError
+			if errors.As(param.error, &decodeErr) ||
+				errors.As(param.next, &decodeErr) {
+				pos := Position{}
+				if len(param.pos) != 0 {
+					pos = param.pos[0]
+				}
+				setup = append(setup, CallScannerPosition(pos))
 			}
 			mocks.Expect(mock.Chain(setup...))
 
@@ -2256,13 +2972,16 @@ func TestDecDecodeMock(t *testing.T) {
 
 			// When
 			err := decoder.Decode(output)
-			if err == nil && param.mode&Error != 0 {
+			if err == nil && (param.next != nil || param.setup != nil) {
 				_, _, err = decoder.Next()
 			}
 
 			// Then
 			if param.error != nil {
 				assert.Equal(t, clearPos(param.error), clearPos(err))
+			} else if param.next != nil {
+				assert.Equal(t, param.next, err)
+				assert.Equal(t, param.expect, output)
 			} else if param.check != nil {
 				require.NoError(t, err)
 				param.check(t, output)
@@ -2311,6 +3030,89 @@ func TestDecDecodeError(t *testing.T) {
 		})
 }
 
+// acceptParams holds parameters for TestAcceptsValue.
+type acceptParams struct {
+	mode   Mode
+	typ    byte
+	expect bool
+}
+
+// acceptTestCases defines the feature-scoped value mode matrix.
+var acceptTestCases = map[string]acceptParams{
+	"strict plain": {
+		mode: Strict, typ: Plain,
+	},
+	"strict quote": {
+		mode: Strict, typ: Quote, expect: true,
+	},
+	"strict hex": {
+		mode: Strict, typ: HexaDecimal, expect: true,
+	},
+	"strict nan": {
+		mode: Strict, typ: NaN, expect: true,
+	},
+	"strict infinity": {
+		mode: Strict, typ: Infinity, expect: true,
+	},
+	"strict complex": {
+		mode: Strict, typ: Complex,
+	},
+	"json plain": {
+		mode: Json, typ: Plain,
+	},
+	"json quote": {
+		mode: Json, typ: Quote,
+	},
+	"json hex": {
+		mode: Json, typ: HexaDecimal,
+	},
+	"json nan": {
+		mode: Json, typ: NaN,
+	},
+	"json infinity": {
+		mode: Json, typ: Infinity,
+	},
+	"json complex": {
+		mode: Json, typ: Complex,
+	},
+	"json-relaxed plain": {
+		mode: Json | Relaxed, typ: Plain, expect: true,
+	},
+	"json-relaxed quote": {
+		mode: Json | Relaxed, typ: Quote,
+	},
+	"json-relaxed hex": {
+		mode: Json | Relaxed, typ: HexaDecimal,
+	},
+	"json-relaxed complex": {
+		mode: Json | Relaxed, typ: Complex,
+	},
+	"json-extended plain": {
+		mode: Json | Extended, typ: Plain,
+	},
+	"json-extended complex": {
+		mode: Json | Extended, typ: Complex, expect: true,
+	},
+	"json-relaxed-extended plain": {
+		mode: Json | Relaxed | Extended, typ: Plain, expect: true,
+	},
+	"json-relaxed-extended complex": {
+		mode: Json | Relaxed | Extended,
+		typ:  Complex, expect: true,
+	},
+}
+
+// TestAcceptValue tests feature-scoped decoder value syntax decisions.
+func TestAcceptValue(t *testing.T) {
+	test.Map(t, acceptTestCases).
+		Run(func(t test.Test, param acceptParams) {
+			decoder := NewDecoder(NewScanner(NewBuffer(nil))).
+				SetMode(param.mode)
+
+			assert.Equal(t, param.expect, decoder.accept(param.typ))
+		})
+}
+
 // decNextParams holds parameters for TestDecNextToken.
 type decNextParams struct {
 	mode   Mode
@@ -2330,6 +3132,11 @@ var decNextTestCases = map[string]decNextParams{
 		mode: Json, input: `"hello"`,
 		tokens: []Token{{ctx: RootValue, typ: String, token: "hello"}},
 	},
+	"string-line-break-error": {
+		mode:  Strict,
+		input: "\"hello\nworld\"",
+		error: NewErrState("value", Position{}, ERROR, nil),
+	},
 	"integer": {
 		mode: Json, input: `42`,
 		tokens: []Token{{ctx: RootValue, typ: Integer, token: "42"}},
@@ -2346,7 +3153,7 @@ var decNextTestCases = map[string]decNextParams{
 		mode: Json, input: `"ok" @`,
 		tokens: []Token{{ctx: RootValue, typ: String, token: "ok"}},
 		error: &DecodeError{
-			Msg: "root end", Pos: Position{Byte: 5}, Typ: EOF,
+			Msg: "root end", Pos: Position{Byte: 5}, Typ: ERROR,
 		},
 	},
 	"false": {
@@ -2406,6 +3213,48 @@ var decNextTestCases = map[string]decNextParams{
 			{ctx: RootValue, typ: ObjectEnd, token: "}"},
 		},
 	},
+	"object-strict-identifier-key": {
+		mode: Strict, input: `{name : 1}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "name"},
+			{ctx: ObjectValue, typ: Integer, token: "1"},
+			{ctx: RootValue, typ: ObjectEnd, token: "}"},
+		},
+	},
+	"object-strict-identifier-continuation": {
+		mode: Strict, input: `{_name2$ : 1}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "_name2$"},
+			{ctx: ObjectValue, typ: Integer, token: "1"},
+			{ctx: RootValue, typ: ObjectEnd, token: "}"},
+		},
+	},
+	"object-strict-identifier-unicode-escape": {
+		mode: Strict, input: `{\u0061name: 1}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "aname"},
+			{ctx: ObjectValue, typ: Integer, token: "1"},
+			{ctx: RootValue, typ: ObjectEnd, token: "}"},
+		},
+	},
+	"error-strict-identifier-hyphen": {
+		mode: Strict, input: `{foo-bar: 1}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+		},
+		error: NewErrState("object key", Position{Byte: 1}, ERROR, nil),
+	},
+	"error-strict-identifier-whitespace": {
+		mode: Strict, input: `{first name: 1}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "first"},
+		},
+		error: NewErrState("object colon", Position{Byte: 7}, ERROR, nil),
+	},
 	"object-omitted-values": {
 		mode: Relaxed, input: `{"a":,"b":}`,
 		tokens: []Token{
@@ -2452,6 +3301,172 @@ var decNextTestCases = map[string]decNextParams{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Integer, token: "10"},
 			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+
+	// Trailing-comma validation and feature overrides.
+	"json-trailing-comma-array": {
+		mode: Json, input: `[1,]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Integer, token: "1"},
+		},
+		error: &DecodeError{
+			Msg: "array value", Pos: Position{Byte: 4},
+			Typ: ArrayEnd, Token: "]",
+		},
+	},
+	"json-trailing-comma-object": {
+		mode: Json, input: `{"a":1,}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "a"},
+			{ctx: ObjectValue, typ: Integer, token: "1"},
+		},
+		error: &DecodeError{
+			Msg: "object key", Pos: Position{Byte: 8},
+			Typ: ObjectEnd, Token: "}",
+		},
+	},
+	"relaxed-trailing-comma-array": {
+		mode: Relaxed, input: `[1,]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Integer, token: "1"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"relaxed-trailing-comma-object": {
+		mode: Relaxed, input: `{"a":1,}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "a"},
+			{ctx: ObjectValue, typ: Integer, token: "1"},
+			{ctx: RootValue, typ: ObjectEnd, token: "}"},
+		},
+	},
+	"json-relaxed-trailing-comma-array": {
+		mode: Json | Relaxed, input: `[1,]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Integer, token: "1"},
+		},
+		error: &DecodeError{
+			Msg: "array value", Pos: Position{Byte: 4},
+			Typ: ArrayEnd, Token: "]",
+		},
+	},
+	"json-relaxed-unquoted-value": {
+		mode: Json | Relaxed, input: `hello`,
+		tokens: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello"},
+		},
+	},
+
+	"json-relaxed-comment-plain-value": {
+		mode: Relaxed, input: `hello/* between */world`,
+		tokens: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello world"},
+		},
+	},
+	"json-relaxed-line-comment-plain-value": {
+		mode: Relaxed, input: "hello // between\nworld",
+		tokens: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello world"},
+		},
+	},
+	"json-relaxed-comment-numeric-value": {
+		mode: Relaxed, input: `[1/* between */2]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Integer, token: "12"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"json-relaxed-comment-numeric-plain-value": {
+		mode: Relaxed, input: `[1/* between */word]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Plain, token: "1 word"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"json-relaxed-comment-decimal-value": {
+		mode: Relaxed, input: `[1/* between */2.5]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Decimal, token: "12.5"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"json-relaxed-comment-complex-value": {
+		mode:  Relaxed | Extended,
+		input: `[1/* between */2+3i]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Complex, token: "12+3i"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"json-relaxed-comment-before-delimiter": {
+		mode: Relaxed, input: `[hello/* between */,world]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Plain, token: "hello"},
+			{ctx: ArrayValue, typ: Plain, token: "world"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"json-relaxed-comment-hexa-decimal": {
+		mode: Relaxed, input: `[0x1/* between */2]`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: HexaDecimal, token: "0x12"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+	},
+	"json-relaxed-comment-special-number-text": {
+		mode: Relaxed, input: `NaN/* between */word`,
+		tokens: []Token{
+			{ctx: RootValue, typ: Plain, token: "NaN word"},
+		},
+	},
+	"json-relaxed-comment-lookahead-object-colon": {
+		mode: Relaxed, input: `{"key" 1/* between */2}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: String, token: "key"},
+		},
+		error: NewErrState("object colon", Position{Byte: 22, Char: 14},
+			Integer, []byte("12")),
+	},
+	"json-relaxed-unquoted-key": {
+		mode: Json | Relaxed, input: `{name:hello}`,
+		tokens: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "name"},
+			{ctx: ObjectValue, typ: Plain, token: "hello"},
+			{ctx: RootValue, typ: ObjectEnd, token: "}"},
+		},
+	},
+	"json-relaxed-single-quote": {
+		mode: Json | Relaxed, input: `'text'`,
+		error: &DecodeError{
+			Msg: "value", Pos: Position{Byte: 6},
+			Typ: Quote, Token: "text",
+		},
+	},
+	"json-extended-complex": {
+		mode: Json | Extended, input: `1+2i`,
+		tokens: []Token{
+			{ctx: RootValue, typ: Complex, token: "1+2i"},
+		},
+	},
+	"json-extended-plain-value": {
+		mode: Json | Extended, input: `hello`,
+		error: &DecodeError{
+			Msg: "value", Pos: Position{},
+			Typ: ERROR,
 		},
 	},
 
@@ -2653,6 +3668,7 @@ var decNextTestCases = map[string]decNextParams{
 // TestDecNext tests the Next method of the decoder.
 func TestDecNext(t *testing.T) {
 	test.Map(t, decNextTestCases).
+		// Filter(test.Pattern[decNextParams]("json-relaxed-comment-plain-value")).
 		Run(func(t test.Test, param decNextParams) {
 			// Given
 			decoder := NewDecoderBuffer([]byte(param.input)).

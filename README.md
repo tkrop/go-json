@@ -71,29 +71,28 @@ compatible interface it produces many essential but also subtle differences.
 Currently, the parser supports the [JSON5][json5] specification with braces,
 brackets, commas, colons, and all other [JSON5 features][json5-features]:
 
-* Unquoted keys in objects.
-* Single and double quoted keys and values in objects and arrays.
+* Unquoted identifier-name-based keys in objects, including Unicode letters,
+  `$`, `_`, digits in subsequent positions, and `\uXXXX` escapes.
+* Single- and double-quoted keys and string values.
 * Escape sequences in strings, including `\n`, `\t`, `\\`, etc.
 * Single-line (`//`) and multi-line (`/* ... */`) comments.
 * Integer, decimal, and hexadecimal numbers (e.g., `42`, `3.14`, `0x1E`).
-* Unicode escape sequences in strings (e.g., `\u{1F600}`, `\U0X1F4A9`).
+* Unicode escape sequences in strings (e.g., `\u00E9` and surrogate pairs).
 
 Besides, the scanner also supports the following extra _relaxed_ and
 _extended_ features:
 
-* Unquoted values in objects and arrays stripped of leading and trailing
-  whitespace. Can not be one of the reserved keywords (`true`, `false`, `null`,
-  `NaN`, and `Infinity`),
-* Missing object values and empty inputs decode automatically into zero values
-  of the target type (e.g., a `bool` field `enabled` decodes to `false`).
-* Complex number values (e.g., `1+2i`, `3e-5.2+4.2e2i`).
+* **Relaxed:** broader unquoted object keys and values, omitted keys or values,
+  empty input as a zero value, and literal or escaped line breaks in quoted
+  strings when used with `Json`.
+* **Extended:** complex number values (e.g., `1+2i`, `3e-5.2+4.2e2i`).
 
-Based on these additional features, the input can end up looking more like a
-[YAML][yaml] document with terminal commas, square and curly brackets instead
-a strict [JSON5][json5] document, but the parser will still scan all elements
-correctly. While the _relaxed_ and _extended_ parsing is the default, these
-features can be disabled, so that the parser will only accept strict
-[JSON5][json5] and even [JSON][json] documents.
+The default decoder enables both `Relaxed` and `Extended`. `Strict` JSON5 is
+the JSON5 grammar without those extensions. `Json` enables JSON-specific
+validation on top of `Strict`. Combining `Json` with `Relaxed` or `Extended`
+enables only the corresponding feature behavior, JSON checks still apply to
+unrelated syntax. For example, `Json | Extended` enables complex values but
+does not enable JSON5 comments or single-quoted strings.
 
 **Note:** The _relaxed_ and _extended_ `JSON5` parsing mode is supposed to be
 very forgiving and tolerant. While grammar aims to rarely fail on input, it may
@@ -125,17 +124,28 @@ components:
 * The `Scanner` abstraction allows to efficiently scan the input data provided
   by the `Reader` into tokens. The `Scanner` is coming in two main flavors with
   and without tracking of line and character position - the first is roughly
-  20% slower as the latter. In addition, the `Scanner` supports multiple modes:
+  20% slower as the latter. In addition, the `Scanner` supports two basic modes:
 
-  * **`Strict` --** A strict `JSON5` parsing mode following strictly the
-    [JSON5 Standard][json5-spec] (currently incorrectly implemented and not
-    fully compliant, see [ISSUES.md](ISSUES.md)).
-  * **`Relaxed` --** A relaxed `JSON5` parsing mode with more lenient rules
-    enabling unquoted values as well as omitted zero keys and values.
-  * **`Extended` --** An extended `JSON5` parsing mode, currently only
-    supporting complex numbers.
-  * **`Json` --** A strict `JSON` parsing mode for compatibility with the JSON
-    standard (currently not correctly enforced, see [ISSUES.md](ISSUES.md)).
+  * **`Json` --** Enables strict `JSON` scanning mode following the
+    [JSON Standard][json-spec] on top of `Strict`.
+  * **`Json5` --** A strict `JSON5` scanning mode following the
+    [JSON5 Standard][json5-spec].
+
+  The two basic modes can be combined with the following additional modes:
+
+  * **`Strict` --** Enables an explicit strict scanning mode to distinguish
+    the setup from the other modes.
+  * **`Lossless` --** Enables a lossless `JSON5` scanning mode preserving the
+    exact input formatting.
+  * **`Relaxed` --** Enables a relaxed `JSON5` scanning mode with more lenient
+    rules enabling broader unquoted and omitted keys/values, as well as relaxed
+    quoted-string line breaks.
+  * **`Extended` --** Enables an extended `JSON5` scanning mode supporting
+    additional values such as complex numbers.
+
+  Struct field lookup uses exact names by default. Set `IgnoreCase` and/or
+  `SkipDelims` to enable case folding or hyphen/underscore normalization. A
+  field tag `case:ignore` opts that field into case folding.
 
   To support omitted zero keys and values, the scanner needs to be aware of
   the context in which a token appears, effecting the provided interface.
@@ -146,11 +156,19 @@ components:
   and comments (not implemented yet).
 
 * The `Decoder` abstraction allows to directly decode the stream of tokens into
-  objects using reflection. The `Decoder` supports two main modes when decoding
+  objects using reflection. The `Decoder` supports two modes for decoding
   numeric values into unstructured objects:
 
-  * **`Native` --** A decoding mode using native types for numeric values.
-  * **`Precise` --** A decoding mode using precise types for numeric values.
+  * **`Native` --** A decoding mode using native types for numeric values
+    targeting `any`. Integer and hexadecimal values decode into `int64` when
+    in range, falling back to `float64` otherwise. Decimal values decode into
+    `float64`. Floating-point values may be rounded, if necessary. Values
+    outside the float64 range produce an error.
+  * **`Precise` --** A decoding mode using precise types for numeric values
+    targeting `any`. Integer and hexadecimal values decode into `*big.Int`,
+    while decimal values decode into `*big.Rat` for exact numeric values.
+    Decimal formatting and negative zero signs are not retained. Extreme
+    exponents may require substantial resources or produce an error.
 
   For structured objects, the `Decoder` will always use the appropriate types.
 
@@ -182,6 +200,7 @@ flexible, many of the components are still under heavy development and do not
 have a stable interface nor provide the full functionality, yet.
 
 [json5-spec]: <https://spec.json5.org/>
+[json-spec]: <https://www.json.org>
 
 
 ## Future plans

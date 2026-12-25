@@ -1,265 +1,373 @@
-# Issues discovered in JSON5 handling v0.0.1
+# Go-JSON Implementation Issues
 
-While the `Scanner` and `Decoder` aim to support JSON5 the latest version
-has some serious flaws. In particular, the `Strict` JSON5 mode incorrectly
-implements the basic JSON5 rules for quoted strings and line breaks, as well
-as the correct handling of the limitations on identifier keys. In addition,
-the `Json` mode has stricter requirements that are not fully aligned with
-standard JSON.
-
-
-## Reject unescaped line breaks in quoted strings outside Relaxed mode
-
-With SetMode(Strict), a quoted string containing a literal LF or CR still
-decodes successfully, although JSON5 prohibits unescaped line breaks. Validate
-quoted content before normalization when Relaxed is disabled, including in Json
-mode. Apply the same rule to the position-tracking and alternative quoted
-scanners.
-
-Is this claim correct and matching the JSON5 standard?
-
-**Yes, for literal LF and CR.** The claim is correct about both the
-implementation and the JSON5 requirement, with two qualifications.
-
-- `Strict` is documented to follow JSON5 in `common.go:22`.
-- `quoted` and `quoted_` currently copy literal line breaks normally in
-  `scanner.go:1899` and `scanner.go:1971`.
-- `quotedx` and `quoted_x` do likewise in `scanner_ext.go:70` and
-  `scanner_ext.go:204`.
-- Tests explicitly encode the incorrect acceptance of literal LF under `Strict`
-  for single- and double-quoted strings in `scanner_test.go:1564` and
-  `scanner_test.go:1726`.
-
-The [JSON5 specification](https://spec.json5.org/#strings) excludes line
-terminators from unescaped string characters. Both LF and CR must therefore be
-rejected in `Strict` and `Json` modes.
+This document lists concrete implementation flaws found against the project
+goals in `README.md`, the JSON5 specification, and the JSON specification.
+Findings are ordered by severity. This file is for implementation follow-up
+only; no project source or tests should be changed while resolving the findings
+unless the task explicitly says to do so.
 
 
-### Qualifications
+## 1. Expose lossless tokens and allow filtered output
 
-1. JSON5 permits escaped line continuations: `\` followed by LF, CR, CRLF,
-   U+2028, or U+2029. The backslash and terminator are omitted from the
-   resulting string. The proposed fix should preserve this behavior.
-2. JSON5 specifically permits unescaped U+2028 and U+2029, unlike LF and CR,
-   although it recommends a parser warning. Therefore, do not broadly reject
-   every character recognized as a `uspace` line terminator.
-3. `Json` should reject literal LF/CR even if combined with the `Relaxed` bit.
-   A condition such as `s.mode&Relaxed == 0 || s.mode&Json != 0` would express
-   that precedence.
-4. A complete conformance fix should also handle JSON5 line continuation
-   correctly. Currently, an actual newline after `\` falls through to the
-   “unknown escape” path and preserves the backslash/newline instead of
-   removing both.
+**Status:** Partially mitigated. `Lossless` is defined, but normal `Next` and
+`Next_` do not yet implement mode-controlled trivia exposure/filtering.
 
-So the AI’s recommendation is sound specifically for bare LF/CR, and it should
-cover `quoted`, `quoted_`, `quotedx`, and `quoted_x`. The phrase “all unescaped
-line breaks” needs narrowing to avoid incorrectly rejecting U+2028/U+2029.
+**Severity:** High
 
+**Affected code:** `json/scanner.go`, `Next`, `Next_`, `skip`, `space_`,
+`comment`, `comment_`, `relaxed`, `relaxed_`, `json/wrapper.go`, `RawScanner`
 
-## Accept JSON5 identifier keys in Strict mode
+**Misconception or failure:**
 
-Unquoted IdentifierName property keys are valid JSON5, so SetMode(Strict)
-should accept {foo:1} and {true:1}. This Relaxed-only gate, together with
-the scanner's Relaxed-only plain-token fallback, rejects both valid
-documents. Add context-aware identifier scanning for ObjectKey and accept
-valid JSON5 identifiers outside Json mode without enabling relaxed unquoted
-values.
+Normal `Next` still calls `skip(0)`, whose implementation consumes both
+whitespace and comments. `Next_` exposes trivia already, but it is only a
+location-aware variant of the scanner and is not part of the public `Scanner`
+contract. As a result, `RawScanner` cannot join comment-separated fragments
+through ordinary `Scanner.Next` calls and needs concrete implementation
+workarounds.
 
-Seems I got the quoting rules wrong for object keys also in the documentation.
-Does JSON5 by default supports unquoted string values? or did I get this also
-wrong. Please enumerate all my quoting mistakes. It also looks like I missed
-the restriction on allowed key characters. Can you elaborate on how they
-differ from the content strings?
+The existing mode system has now introduced `Lossless`, whose description is:
+"the scanner will emit additional whitespace and comment tokens to expose the
+exact formatting of the input."
 
+**Evidence:**
 
-The other AI is correct about the key behavior. JSON5 supports unquoted
-**identifier keys** in normal JSON5 mode, but it does not support unquoted
-string values.
+- `Next` advances past trivia returned by `skip`.
+- `skip` explicitly skips whitespace and comments.
+- `Next_` always returns `Space`, `Comment`, and `CommentMulti` tokens.
+- `TestScanNext` intentionally skips trivia for normal `Next` variants while
+  validating raw trivia for `Next_` variants.
+- Normal `Next` therefore does not expose exact formatting, and `RawScanner`
+  cannot detect comment boundaries through the public scanner contract.
+- `Next_` on the other hand always returns trivia tokens regardless of the
+  mode and therefore forces the consumer to handle trivia tokens explicitly.
 
+**Expected behavior:**
 
-### Correct Syntax Rules
+- In `Lossless` mode, `Next` emits `Space`, `Comment`, and `CommentMulti` tokens
+  instead of consuming them. Repeated calls provide leading, trailing, and
+  inline trivia as regular token stream items.
+- The default non-lossless behavior remains filtered: whitespace and comments
+  are consumed according to the existing logical-token behavior.
+- `Next_` follows the same two output modes:
+  - In `Lossless` mode, it exposes trivia with location tracking.
+  - In the default mode, it skips trivia and returns the next logical token.
+- In relaxed text, whitespace and comment boundaries must be observable rather
+  than being silently folded into `Plain` or removed by `skip`. Lossless plain
+  parsing should preserve whitespace and comments as separate tokens where they
+  are trivia, while joining behavior remains in `RawScanner`.
+- `Lossless` may be combined with `Json`, `Strict`, `Relaxed`, and `Extended`.
+  It controls trivia exposure only and must not weaken JSON/JSON5 number,
+  string, key, delimiter, or comment validation.
+- `Scanner`, `Decoder`, and public construction APIs remain unchanged.
+- `RawScanner` remains optional and owns comment joining/hiding. It must consume
+  lossless trivia through ordinary `Scanner.Next` calls, without `Next_` type
+  assertions or concrete scanner workarounds.
+- Mock scanners supply already logical tokens and are not required to implement
+  lossless trivia themselves.
 
-| Position | Strict JSON5 | Relaxed extension |
-| --- | --- | --- |
-| Object key | Quoted string or IdentifierName | Arbitrary plain key forms |
-| String value | Must be single- or double-quoted | May be an unquoted value |
-| Keyword value | `true`, `false`, `null` are literals, not strings | Same |
-| `Infinity` / `NaN` | Numeric values, not strings | Same |
+**Task 1: Extend normal `Next` with lossless token exposure**
 
-Thus:
+Add lossless behavior to normal `Next`:
 
-```text
-{foo: 1}       // valid JSON5
-{true: 1}      // valid JSON5: reserved words are valid property names
-{"foo": 1}     // valid JSON5
-{'foo': 1}     // valid JSON5
+- Check `Lossless` before invoking the trivia-skipping path.
+- Emit `Space` for leading, trailing, and otherwise exposed whitespace
+sequences.
+- Emit `Comment` for line comments and `CommentMulti` for block comments.
+- Preserve existing context-aware parsing for values, keys, delimiters, and EOF.
+- Keep the default behavior filtered so existing callers and tests retain
+  compatibility.
+- Update normal `Next` scanner tests to exercise lossless whitespace/comments,
+  including leading, trailing, inline, Unicode whitespace, and EOF/comment
+  boundaries.
+- Add no standalone decoder implementation of comment joining.
 
-{1: 2}         // invalid JSON5 unless relaxed
-{foo-bar: 1}   // invalid JSON5 unless relaxed
-{foo: hello}   // invalid JSON5 unless relaxed
-```
+**Task 2: Make `Next_` mirror normal `Next` in both modes**
 
-Bare `true` in value position means the boolean `true`; it is not the
-string `"true"`.
+Add filtering support to location-aware `Next_`:
 
+- In `Lossless` mode, retain its existing raw `Space`, `Comment`, and
+  `CommentMulti` behavior with byte/line/character positions.
+- In default mode, skip whitespace and comments and return the next logical
+  token, matching normal `Next` rather than always exposing trivia.
+- Keep `Next_` as a location-aware variant of `Next`; it must not define a
+  separate public scanner contract or become the wrapper implementation path.
+- Update `Next_` tests and benchmarks where normal filtering expectations differ
+  from lossless exposure.
 
-### Your Quoting Mistakes
+**Validation:**
 
-1. **Identifier keys were omitted from the JSON5 feature list.**
-
-   `README.md:74` lists only single- and double-quoted keys. It should
-   additionally list unquoted IdentifierName keys.
-
-2. **Standard identifier keys were classified as Relaxed.**
-
-   `common.go:25`, `decoder.go:124`, and `README.md:129` associate unquoted
-   object keys with Relaxed mode.
-
-   Strict JSON5 already permits a restricted subset of unquoted keys. Relaxed
-   should instead mean keys beyond that subset: numeric keys, hyphenated keys,
-   keys with internal spaces, and similar custom syntax.
-
-3. **The bare-string bullet combines two different features.**
-
-   `README.md:83` says “Unquoted string keys and values” are relaxed features.
-    For values this is correct, but for keys only non-IdentifierName forms are
-    relaxed.
-
-4. **The claimed reserved-key restriction is wrong.**
-
-   JSON5 object keys use IdentifierName, which permits reserved words.
-   Therefore, all of these are valid JSON5 keys:
-
-   ```text
-   {true: 1, false: 2, null: 3, Infinity: 4, NaN: 5}
-   ```
-
-   They only have special meanings in value position.
-
-   The Relaxed decoder tests currently accept an even broader set, including
-   numeric and complex-looking keys, in `decoder_test.go:994`.
-
-5. **The phrase “special characters” is too broad to describe the key grammar.**
-
-   Relaxed bare text is scanned until a JSON delimiter in `scanner.go:2038`. It
-   can consequently accept spaces within text and various punctuation, subject
-   to the delimiter behavior. That is not an appropriate description of JSON5
-   IdentifierName.
-
-6. **The documented Unicode escape examples are not JSON5 syntax.**
-
-   `README.md:78` shows:
-
-   ```text
-   \u{1F600}
-   \U0X1F4A9
-   ```
-
-   Neither is standard JSON5 Unicode escaping. JSON5 uses `\uXXXX`, or a
-   surrogate pair for characters outside the BMP:
-
-   ```text
-   "\uD83D\uDE00"
-   ```
-
-   The implementation’s `\uXXXX` handling matches that model in
-   `scanner.go:2254`. A literal UTF-8 emoji is also valid in a quoted string.
+- Update normal `Next` and `Next_` tests for both default and lossless modes.
+- Verify `RawScanner` can join comment-separated plain/numeric fragments through
+  public `Scanner.Next` calls.
+- Verify `TestDecDecodeScan` and `TestDecNext` for concrete lossless wrapping.
+- Do not change `Scanner` or `Decoder` as part of the two task steps.
 
 
-### Identifier Keys Versus String Content
+## 2. `Json` mode accepts JSON5-only Unicode whitespace
 
-A JSON5 IdentifierName is not “arbitrary text without quotes.” Its first
-character must be:
+**Severity:** High
 
-- A Unicode letter
-- `$`
-- `_`
-- A Unicode escape resolving to one of the valid starting characters
+**Affected code:** `json/reader.go`, `Reader.skip`; `json/scanner.go`, `s.skip`;
+`json/common.go`, `uspace`
 
-Subsequent characters may additionally include:
+**Misconception or failure:**
 
-- Decimal digits
-- Unicode combining marks
-- Unicode connector punctuation
-- `U+200C` zero-width non-joiner
-- `U+200D` zero-width joiner
-- Appropriate Unicode escapes
+The shared whitespace routines accept NBSP (`U+00A0`), BOM (`U+FEFF`), vertical
+tab, form feed, and JSON5 separator characters before and between tokens. The
+JSON mode is intended to enforce strict JSON grammar, so JSON5-specific
+whitespace must be rejected.
 
-Examples:
+**Reproduction:**
 
 ```text
-{foo: 1}
-{_foo: 1}
-{$foo: 1}
-{café: 1}
-{caf\u00e9: 1}
-{true: 1}
+"\u00a0true"
+"\ufefftrue"
 ```
 
-Invalid unless quoted:
+Both inputs currently decode successfully in `Json` mode.
+
+**Expected behavior:**
+
+In `Json` mode, whitespace between JSON tokens must be limited to space, tab,
+LF, and CR. JSON5 whitespace and BOM characters must be rejected. Strict JSON5
+and relaxed JSON5 modes should retain their existing extended whitespace sets.
+
+**Task:**
+
+Introduce one mode-aware whitespace predicate and use it consistently in reader
+skip logic, scanner skip logic, number parsing, comment parsing, string parsing,
+and relaxed/plain parsing. Add JSON mode tests for NBSP, BOM, vertical tab,
+form feed, line separator, paragraph separator, and valid JSON whitespace.
+
+
+## 3. `Json` mode still accepts JSON5 number forms
+
+**Severity:** High
+
+**Affected code:** `json/decoder.go`, `accept`; `json/scanner.go`, `number`
+
+**Misconception or failure:**
+
+JSON mode rejects only selected token categories. It does not validate the
+complete JSON number grammar. The scanner can return integer or decimal tokens
+for forms that JSON forbids, including leading plus signs,
+leading-zero integers, leading decimals, trailing decimals, hexadecimal values,
+NaN, and infinity.
+
+**Reproduction:**
 
 ```text
-{1st: 1}
-{foo-bar: 1}
-{foo.bar: 1}
-{first name: 1}
++1
+01
+.1
+1.
+0x10
+NaN
+Infinity
 ```
 
-Quoted string keys and string values use the string grammar, allowing digits,
-spaces, punctuation, keywords, and other content without identifier
-restrictions:
+`+1`, `.1`, `1.`, and hexadecimal/special values are currently accepted or
+rejected inconsistently across decode paths. `01` is incorrectly represented or
+accepted in relaxed/default paths.
+
+**Expected behavior:**
+
+`Json` mode must accept only:
 
 ```text
-{"1st": 1}
-{"foo-bar": 1}
-{"first name": 1}
-{"": 1}
+-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
 ```
 
-They may use either quote type. Their surrounding quote must be escaped, as
-must backslashes and applicable control characters; the other quote type does
-not need escaping.
+It must reject plus signs, leading decimal points, trailing decimal points,
+leading-zero integers, hexadecimal, NaN, infinity, and multiple exponents.
+
+**Task:**
+
+Keep full JSON number validation at the decoder/scanner mode boundary. Return a
+single lexical or decode error shape for every invalid JSON number. Add
+table-driven coverage for every allowed and rejected number category.
 
 
-### Required Implementation Direction
+## 4. `Json` mode accepts JSON5 comments
 
-In Strict JSON5 mode:
+**Severity:** High
 
-- Scan `ObjectKey` using IdentifierName rules.
-- Accept resulting identifier tokens regardless of whether the general scanner
-  classified them as `Plain`, `True`, `False`, `Null`, `Infinity`, `NaN`, or an
-  identifier-like ambiguity.
-- Continue accepting single- and double-quoted keys.
-- Reject scalar-looking keys such as `1` and `0x10`.
-- Do not route arbitrary `Plain` values through Strict decoding.
-- Preserve the stricter `Json` rule that object keys must be double-quoted.
+**Affected code:** `json/scanner.go`, `Next`, `Next_`, `s.skip`;
+`json/decoder.go`, `stateEnd` and state comma handling
 
-The current Relaxed-only branches in `decoder.go:208` are therefore part of the
-bug. The scanner must also avoid blindly allowing arbitrary plain text as a
-Strict key: context-aware identifier validation is important.
+**Misconception or failure:**
+
+The scanner comment branches are selected, but leading and trailing comment
+handling is not consistently enforced across `Json` mode. Comments must be
+impossible in strict JSON; the public decode path must reject `//...` and
+`/*...*/` at the beginning and between/beyond tokens.
+
+**Reproduction:**
+
+```text
+// comment
+true
+/* comment */ true
+true // comment
+true /* comment */
+[1 /* comment */, 2]
+```
+
+The strict JSON mode probe does not consistently produce a clean JSON-mode
+rejection.
+
+**Expected behavior:**
+
+Every comment form in `Json` mode must produce a lexical/decode error, including
+comments before, inside, or after a JSON value.
+
+**Task:**
+
+Centralize comment rejection in the mode-aware scanner entry path. Add tests for
+line comments and block comments in root, object, array, between value and
+comma, and trailing-position contexts.
 
 
-## Reject JSON5 syntax when decoding in Json mode
+## 5. Strict and JSON strings accept invalid escape sequences
 
-The new Json checks reject single-quoted/plain strings, but other JSON5-only
-syntax still succeeds: SetMode(Json) accepts 0x10, [NaN,], and /*comment*/true.
-In particular, comments are already discarded by scanner.skip, so the decoder
-cannot enforce their prohibition afterward. Add mode-aware lexical validation
-and delimiter-state checks so Json actually rejects non-JSON input.
+**Severity:** High
 
-While this is certainly also a right claim, it is currently a limitation not
-fully enforced and instead marked as insufficiently tested. Will keep this
-comment open for future addressing.
+**Affected code:** `json/scanner.go`, `quoted`, `quoted_`, `relaxed`,
+`relaxed_`, `escapes`
+
+**Misconception or failure:**
+
+Two separate escape bugs exist:
+
+1. In strict JSON5, `\xHH` and `\0` are valid JSON5 escape forms, but the
+   implementation has no dedicated decoding for them and instead preserves or
+   mishandles the escape text.
+2. In JSON mode and strict mode, unknown escapes such as `\q` are not
+   consistently rejected or normalized. JSON5 actually removes the reverse
+   solidus for any character except the decimal digits `1`-`9` when that
+   character is not a named escape.
+
+For example, `"a\\qb"` currently remains `"a\\qb"` instead of the JSON5
+normalization `"aqb"` or a JSON-mode error.
+
+**Expected behavior:**
+
+- JSON mode: accept only JSON double-quoted strings and JSON escape sequences.
+  Reject `\q`, `\x41`, `\0`, `\v`, and literal line breaks.
+- Strict JSON5 mode: decode `\b`, `\f`, `\n`, `\r`, `\t`, `\v`, `\0`, `\xHH`,
+  `\uHHHH`, surrogate pairs, slash, quote, and backslash correctly.
+- Unknown JSON5 escapes except decimal digits `1`-`9` remove the backslash.
+- A decimal `1`-`9` after a backslash must remain invalid JSON5.
+
+**Task:**
+
+Implement a complete escape parser with separate JSON and JSON5 branches.
+Add tests for `\x41`, `\0`, `\01`, `\1`, `\q`, `/`, quote, all named escapes,
+literal CR/LF, U+2028, U+2029, incomplete escapes, and surrogate pairs.
 
 
-## Keep case-insensitive aliases separate from exact field names
+## 6. `Retain` mode is vulnerable to slice backing-array and offset mistakes
 
-Once any field enables case:ignore, this folded lookup also matches
-case-sensitive primary names. For a struct with an ordinary ID field and a
-different field tagged json:",case:ignore", Lookup("id") folds to "ID" and
-incorrectly selects the ordinary field. Keep folded aliases separate from exact
-primary names, or track whether the selected field permits folding, including
-in the delimiter-normalized path.
+**Severity:** Medium
 
-While this is a fair point, it makes the component much more heavy weighted and
-slower. Will keep this open as technical debt to be addressed later.
+**Affected code:** `json/reader.go`, `extend`, `Reader.buffer`, `Reader.offset`
+
+**Misconception or failure:**
+
+`Retain` mode promises that returned token slices remain valid and that the
+reader keeps the entire input. The extension code appends at `len(r.buffer)` but
+preserves `r.offset`, whereas eviction mode explicitly moves or compacts data.
+This is correct only if every path preserves the intended buffer layout. There
+are many direct reads from `r.buffer[r.offset:]`, `remain := len(r.buffer)`, and
+buffer growth with `offset` still set, creating several places where a token can
+become inconsistent after extension or mode changes.
+
+**Expected behavior:**
+
+A scanner in `Retain` mode must retain already-issued token bytes and current
+window bytes in one coherent buffer without resetting or overwriting `offset`.
+Changing from `Evict` to `Retain` mid-stream must not invalidate the current
+scanner token or future token offsets.
+
+**Task:**
+
+Write one buffer-layout invariant and test `SetMode(Retain)` before/after read,
+small and large tokens, crossing a read boundary, `advance`, `release`, and
+`extend` in both directions. Simplify `extend` into explicit append/compact
+branches and add token-lifetime assertions.
+
+
+## 7. Test coverage misses parser contracts and invalid comments
+
+**Status:** Partially mitigated. Unterminated block comments are now tested as
+`ERROR`, but the issue's remaining struct-matching and negative parser coverage
+has not been completed.
+
+**Severity:** Medium as a process flaw
+
+**Affected code:** `json/scanner_test.go`, `comment-multi-error` and TODO;
+`json/static_test.go`, `case-insensitive-struct`
+
+**Misconception or failure:**
+
+The suite contains an explicit TODO for unterminated multiline comments and
+currently expects that incomplete comment to be accepted. The case-insensitive
+`Unmarshal` test also compares the input object to an empty struct expectation,
+so it does not prove matching behavior and can miss a regression.
+
+**Expected behavior:**
+
+Tests should assert externally meaningful behavior and should not normalize
+invalid JSON5 syntax into a successful token. Every success and error test
+should match the actual public contract.
+
+**Task:**
+
+Replace the unterminated-comment expectation with `ERROR`. Strengthen struct
+matching tests so exact, case-insensitive, delimiter-skipping, unknown fields,
+and tag behavior produce non-empty, asserted values. Add negative tests for all
+mode combinations.
+
+
+## 8. Decoder state handling can hide reader errors
+
+**Severity:** Medium
+
+**Affected code:** `json/decoder.go`, decoder state functions;
+`json/scanner.go`, `Next` and `Error`
+
+**Misconception or failure:**
+
+The scanner retains the underlying reader error and exposes it through `Error`,
+but most decoder state functions only inspect the token returned by `Next`.
+When a reader fails before a value is available, the scanner may return `EOF`
+and the decoder reports `io.ErrUnexpectedEOF`, losing the actual cause. Other
+states may replace an `ERROR` token with a generic state error. `stateEnd`
+checks `Scanner.Error` for `EOF`, but returns a state error immediately for
+other tokens.
+
+**Reproduction:**
+
+```go
+cause := errors.New("reader failed")
+decoder := json.NewDecoderReader(iotest.ErrReader(cause))
+var value any
+err := decoder.Decode(&value)
+```
+
+The decoder reports `io.ErrUnexpectedEOF`; `errors.Is(err, cause)` is false.
+
+**Expected behavior:**
+
+When tokenization is interrupted by a non-EOF reader error, the decoder should
+preserve that cause for callers. Normal end-of-input, truncated input, and
+lexical errors without an underlying reader error should retain their intended
+behavior.
+
+**Task:**
+
+Review error propagation at each decoder state boundary, including `stateEnd`,
+without masking lexical errors or misclassifying ordinary EOF. Add tests for
+reader failures at the root, within objects and arrays, and after a complete
+value. Verify that callers can identify the underlying error with `errors.Is`.

@@ -18,13 +18,11 @@ type Fields struct {
 	caseIgnore bool
 	// delimSkip indicates whether hyphens and underscores should be ignored.
 	delimSkip bool
-	// foldNames indicates whether any field name required Unicode case
-	// folding during the mapping of field names.
-	foldNames bool
-	// Fields stores the mapping of JSON field names to negative and positive
-	// struct field one-based indexes - positive for primary names and negative
-	// for alias mappings.
-	Fields map[string]int
+	// folded stores case-insensitive field names and one-based indexes.
+	folded map[string]int
+	// fields maps exact names and delimiter aliases to one-based indexes:
+	// positive for primary names and negative for aliases.
+	fields map[string]int
 }
 
 // NewFields builds primary field names and mode-dependent aliases for the
@@ -38,7 +36,7 @@ func NewFields(typ reflect.Type, mode Mode) *Fields {
 	return (&Fields{
 		caseIgnore: mode&IgnoreCase != 0,
 		delimSkip:  mode&SkipDelims != 0,
-		Fields:     make(map[string]int, typ.NumField()),
+		fields:     make(map[string]int, typ.NumField()),
 	}).initMap(typ)
 }
 
@@ -57,17 +55,17 @@ func (f *Fields) initMap(typ reflect.Type) *Fields {
 
 		foldName := f.caseIgnore || fieldCaseIgnore
 		if foldName {
-			f.foldNames = true
-			folded := FoldNameFast(name)
-			f.addAlias(folded, fieldIndex)
+			if f.folded == nil {
+				f.folded = make(map[string]int)
+			}
+			f.addFolded(name, fieldIndex)
 		}
 
 		if f.delimSkip {
 			delimited := SkipDelimiters(name)
 			f.addAlias(delimited, fieldIndex)
 			if foldName {
-				foldedDelimited := FoldNameFast(delimited)
-				f.addAlias(foldedDelimited, fieldIndex)
+				f.addFolded(delimited, fieldIndex)
 			}
 		}
 	}
@@ -78,8 +76,8 @@ func (f *Fields) initMap(typ reflect.Type) *Fields {
 // addPrimary adds a primary field name with the given index. It only adds the
 // primary name if it does not already exist as a primary name.
 func (f *Fields) addPrimary(name string, index int) {
-	if mapped, exists := f.Fields[name]; !exists || mapped < 0 {
-		f.Fields[name] = index
+	if mapped, exists := f.fields[name]; !exists || mapped < 0 {
+		f.fields[name] = index
 	}
 }
 
@@ -88,8 +86,20 @@ func (f *Fields) addPrimary(name string, index int) {
 func (f *Fields) addAlias(name string, index int) {
 	if name == "" {
 		return
-	} else if _, exists := f.Fields[name]; !exists {
-		f.Fields[name] = -index
+	} else if _, exists := f.fields[name]; !exists {
+		f.fields[name] = -index
+	}
+}
+
+// addFolded adds a case-folded version of the field name with the given index.
+// It only adds the folded name if it does not already exist.
+func (f *Fields) addFolded(name string, index int) {
+	if name == "" {
+		return
+	}
+	name = FoldNameFast(name)
+	if _, exists := f.folded[name]; !exists {
+		f.folded[name] = index
 	}
 }
 
@@ -103,19 +113,17 @@ func (f *Fields) Lookup(name string) (int, bool) {
 		delimited := SkipDelimiters(name)
 		if index, ok := f.lookup(delimited); ok {
 			return index, true
-		} else if f.foldNames {
-			folded := FoldNameFast(delimited)
-			if index, ok := f.lookup(folded); ok {
-				return index, true
+		} else if len(f.folded) > 0 {
+			if index, ok := f.folded[FoldNameFast(delimited)]; ok {
+				return index - 1, true
 			}
 		}
 	}
 
-	if f.foldNames {
-		folded := FoldNameFast(name)
-		index, ok := f.lookup(folded)
-
-		return index, ok
+	if len(f.folded) > 0 {
+		if index, ok := f.folded[FoldNameFast(name)]; ok {
+			return index - 1, true
+		}
 	}
 
 	return 0, false
@@ -124,7 +132,7 @@ func (f *Fields) Lookup(name string) (int, bool) {
 // lookup retrieves the one-based struct field index for the given name, if it
 // exists.
 func (f *Fields) lookup(name string) (int, bool) {
-	index, ok := f.Fields[name]
+	index, ok := f.fields[name]
 	if !ok {
 		return 0, false
 	} else if index < 0 {

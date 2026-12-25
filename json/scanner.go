@@ -9,6 +9,7 @@ package json
 
 import (
 	"io"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -126,8 +127,9 @@ type Scanner interface {
 	// includes the byte offset, line number, and character offset within the
 	// line. The position is updated as the scanner consumes input via `Next`.
 	Position() Position
-	// Error returns the first error encountered by the scanner, if any. When
-	// the underlying reader is exhausted, Error returns `io.EOF`.
+	// Error returns the underlying reader error, if any. When the reader is
+	// exhausted, Error returns `io.EOF`. Lexical failures are signaled by the
+	// ERROR token and do not replace the underlying reader error.
 	Error() error
 }
 
@@ -146,9 +148,9 @@ type scanner struct {
 	iscomplex bool
 }
 
-// NewScanner creates a new scanner reading from the supplied `Reader`. The
-// scanner operates in-place on the internal buffer of the Reader producing a
-// stream of tokens via `Next`, expressed as []byte slices. The []byte slices
+// NewScanner creates a new basic scanner reading from the supplied `Reader`.
+// The scanner operates in-place on the internal buffer of the Reader producing
+// a stream of tokens via `Next`, expressed as []byte slices. The []byte slices
 // reference the internal buffer of the Reader and are valid until the next
 // call to `Next`.
 func NewScanner(reader *Reader) Scanner {
@@ -189,8 +191,8 @@ func (s *scanner) Position() Position {
 	return s.reader.position()
 }
 
-// Error returns the first error encountered by the scanner, if any. When the
-// underlying reader is exhausted, Error returns io.EOF.
+// Error returns the underlying reader error, if any. When the reader is
+// exhausted, Error returns io.EOF. Lexical failures are signaled by ERROR.
 func (s *scanner) Error() error {
 	return s.reader.err
 }
@@ -221,19 +223,22 @@ func (s *scanner) Error() error {
 // * `c` - a numeric complex number.
 // * `x` - a numeric hexadecimal number.
 // * `z` - a zero value of an omitted value.
+// * `E` - a lexical error with remaining input.
 //
 // Note: Due to the relaxed nature of the parser allowing to write strings
 // without quotes, the scanner skips empty strings unless explicitly quoted.
 func (s *scanner) Next(ctx ScanContext) (byte, []byte) {
-	relax := s.mode&Relaxed != 0
 	eof := s.reader.err != nil
-	if skip := s.skip(0); skip != 0 {
+	relaxed := s.mode&Relaxed != 0
+	if skip := s.skip(0); skip < 0 {
+		return ERROR, nil // handle skip errors.
+	} else if skip != 0 {
 		s.reader.advance(skip)
 	}
 
 	ch, ok := s.reader.peek()
 	if !ok {
-		if relax && !eof && s.zeroRoot(ctx) {
+		if relaxed && !eof && s.zeroRoot(ctx) {
 			return Zero, nil
 		}
 
@@ -243,7 +248,7 @@ func (s *scanner) Next(ctx ScanContext) (byte, []byte) {
 	// TODO: check if-optimization?
 	switch mask[ch] & base {
 	case delim:
-		if relax && s.zeroToken(ctx, ch) {
+		if relaxed && s.zeroToken(ctx, ch) {
 			return s.commit(Zero, s.reader.tokens(1), 1)
 		}
 
@@ -265,13 +270,22 @@ func (s *scanner) Next(ctx ScanContext) (byte, []byte) {
 
 	case strng:
 		return s.commit(s.quoted(ch))
+
+	case comment:
+		if s.mode&Json != 0 {
+			return ERROR, nil
+		}
 	}
 
-	if relax {
+	if relaxed {
 		return s.commit(s.relaxed())
+	} else if ctx == ObjectKey && s.mode&(Json|Relaxed) == 0 {
+		if typ, token, offset, ok := s.identifier(); ok {
+			return s.commit(typ, token, offset)
+		}
 	}
 
-	return EOF, nil
+	return ERROR, nil
 }
 
 // Next_ returns the next lexical token in the stream consisting of a token
@@ -303,6 +317,7 @@ func (s *scanner) Next(ctx ScanContext) (byte, []byte) {
 // * ` ` - a white space token.
 // * `/` - a comment token (`//` or `/*...*/`).
 // * `*` - a multi-line comment token (`/*...*/`).
+// * `E` - a lexical error with remaining input.
 //
 // Note: Due to the relaxed nature of the parser allowing to write strings
 // without quotes, the scanner skips empty strings unless explicitly quoted.
@@ -311,8 +326,8 @@ func (s *scanner) Next(ctx ScanContext) (byte, []byte) {
 // stream, without the need to manually track newlines and escapes in the
 // stream. However, this comes with a performance cost of roughly 20%.
 func (s *scanner) Next_(ctx ScanContext) (byte, []byte) {
-	relax := s.mode&Relaxed != 0
 	eof := s.reader.err != nil
+	relaxed := s.mode&Relaxed != 0
 	offset, line, char, token := s.space_()
 	if offset != 0 {
 		return s.commit_(Space, token, offset, line, char)
@@ -320,7 +335,7 @@ func (s *scanner) Next_(ctx ScanContext) (byte, []byte) {
 
 	ch, ok := s.reader.peek()
 	if !ok {
-		if relax && !eof && s.zeroRoot(ctx) {
+		if relaxed && !eof && s.zeroRoot(ctx) {
 			return Zero, nil
 		}
 
@@ -330,15 +345,21 @@ func (s *scanner) Next_(ctx ScanContext) (byte, []byte) {
 	// TODO: check if-optimization?
 	switch mask[ch] & base {
 	case delim:
-		if relax && s.zeroToken(ctx, ch) {
+		if relaxed && s.zeroToken(ctx, ch) {
 			return s.commit_(Zero, s.reader.tokens(1), 1, 0, 1)
 		}
 
 		return s.commit_(ch, s.reader.tokens(1), 1, 0, 1)
 
 	case comment:
+		if s.mode&Json != 0 {
+			return ERROR, nil
+		}
+
 		if typ, token, offset, lines, char := s.comment_(0); offset != 0 {
 			return s.commit_(typ, token, offset, lines, char)
+		} else if typ == ERROR {
+			return typ, token
 		}
 
 	case keyword:
@@ -359,11 +380,15 @@ func (s *scanner) Next_(ctx ScanContext) (byte, []byte) {
 		return s.commit_(s.quoted_(ch))
 	}
 
-	if relax {
+	if relaxed {
 		return s.commit_(s.relaxed_())
+	} else if ctx == ObjectKey && s.mode&(Json|Relaxed) == 0 {
+		if typ, token, offset, ok := s.identifier(); ok {
+			return s.commit_(typ, token, offset, 0, offset)
+		}
 	}
 
-	return EOF, nil
+	return ERROR, nil
 }
 
 // zeroRoot checks if the current context is the root value and the reader is
@@ -425,6 +450,18 @@ func (s *scanner) space_() (int, int, int, []byte) {
 				if window[offset] == '\n' {
 					line++
 					char = 0
+				} else if window[offset] == '\r' {
+					offset++
+					if offset >= len(window) && s.reader.extend() != 0 {
+						window = s.reader.window()
+					}
+					if offset < len(window) && window[offset] == '\n' {
+						offset++
+					}
+					line++
+					char = 0
+
+					continue
 				} else {
 					char++
 				}
@@ -491,8 +528,8 @@ func (s *scanner) comment(offset int) int {
 					return offset
 				}
 
-				if size, line, extend := uspace(window, offset); size != 0 {
-					if line {
+				if size, lbreak, extend := uspace(window, offset); size != 0 {
+					if lbreak {
 						return offset
 					}
 					offset += size
@@ -529,7 +566,7 @@ func (s *scanner) comment(offset int) int {
 			}
 
 			if s.reader.extend() == 0 {
-				return offset
+				return -1 // unexpected EOF in multi-line comment.
 			}
 		}
 	}
@@ -608,6 +645,18 @@ func (s *scanner) comment_(offset int) (byte, []byte, int, int, int) {
 					char = 0
 
 					continue
+				} else if window[offset] == '\r' {
+					offset++
+					if offset >= len(window) && s.reader.extend() != 0 {
+						window = s.reader.window()
+					}
+					if offset < len(window) && window[offset] == '\n' {
+						offset++
+					}
+					line++
+					char = 0
+
+					continue
 				}
 
 				if size, lbreak, extend := uspace(window, offset); size != 0 {
@@ -629,9 +678,7 @@ func (s *scanner) comment_(offset int) (byte, []byte, int, int, int) {
 			}
 
 			if s.reader.extend() == 0 {
-				window = s.reader.window()
-
-				return CommentMulti, window[2:offset], offset, line, char
+				return ERROR, nil, 0, 0, 0 // unexpected EOF in multi-line comment.
 			}
 		}
 	}
@@ -718,8 +765,14 @@ func (s *scanner) skip(offset int) int {
 			}
 
 			if kind == comment {
+				if s.mode&Json != 0 {
+					return offset - start
+				}
+
 				next := s.comment(offset)
-				if next == 0 {
+				if next < 0 {
+					return -1 // unexpected EOF in multi-line comment.
+				} else if next == 0 {
 					return 0
 				}
 				offset = next
@@ -1912,6 +1965,9 @@ func (s *scanner) quoted(quote byte) (byte, []byte, int) {
 
 		char := window[offset]
 		offset++
+		if s.invalidlb(char) {
+			return ERROR, nil, 0
+		}
 
 		switch char {
 		case quote:
@@ -1930,6 +1986,10 @@ func (s *scanner) quoted(quote byte) (byte, []byte, int) {
 			if decoded := escapes[escape]; decoded != 0 {
 				window[write] = decoded
 				write++
+			} else if next, nextWindow, ok := s.newline(offset-1, window); ok {
+				offset, window = next, nextWindow
+			} else if next != offset-1 {
+				return ERROR, nil, 0
 			} else if escape == 'u' {
 				var r rune
 				var ok bool
@@ -1982,9 +2042,34 @@ func (s *scanner) quoted_(quote byte) (byte, []byte, int, int, int) {
 			continue
 		}
 
+		// check and handle unicode whitespace.
+		if size, lbreak, extend := uspace(window, offset); size > 0 {
+			copy(window[write:write+size], window[offset:offset+size])
+			offset += size
+			write += size
+			if lbreak {
+				line++
+				char = 0
+			} else {
+				char += size
+			}
+
+			continue
+		} else if extend {
+			if s.reader.extend() == 0 {
+				return EOF, nil, 0, 0, 0
+			}
+			window = s.reader.window()
+
+			continue
+		}
+
 		ch := window[offset]
 		offset++
 		char++
+		if s.invalidlb(ch) {
+			return ERROR, nil, 0, 0, 0
+		}
 
 		switch ch {
 		case quote:
@@ -2004,9 +2089,14 @@ func (s *scanner) quoted_(quote byte) (byte, []byte, int, int, int) {
 			if decoded := escapes[escape]; decoded != 0 {
 				window[write] = decoded
 				write++
+			} else if noffset, nwindow, ok := s.newline(offset-1, window); ok {
+				offset, window = noffset, nwindow
+				line++
+				char = 0
+			} else if noffset != offset-1 {
+				return ERROR, nil, 0, 0, 0
 			} else if escape == 'u' {
 				var r rune
-				var ok bool
 				start := offset
 				r, offset, window, ok = s.unicode(offset, window)
 				if !ok {
@@ -2020,6 +2110,20 @@ func (s *scanner) quoted_(quote byte) (byte, []byte, int, int, int) {
 				window[write] = Escape
 				window[write+1] = escape
 				write += 2
+			}
+
+		case '\r':
+			line++
+			char = 0
+			window[write] = ch
+			write++
+			if offset >= len(window) && s.reader.extend() != 0 {
+				window = s.reader.window()
+			}
+			if offset < len(window) && window[offset] == '\n' {
+				window[write] = '\n'
+				write++
+				offset++
 			}
 
 		case '\n':
@@ -2066,6 +2170,7 @@ loop:
 			window = s.reader.window()
 		}
 
+		// check and handle unicode whitespace.
 		if bytes, _, extend := uspace(window, offset); bytes > 0 {
 			copy(window[write:write+bytes], window[offset:offset+bytes])
 			write += bytes
@@ -2082,13 +2187,24 @@ loop:
 		}
 
 		ch := window[offset]
+		// check and break loop on comments.
+		if ch == '/' {
+			if offset+1 >= len(window) {
+				if s.reader.extend() != 0 {
+					window = s.reader.window()
+
+					continue
+				}
+			} else if window[offset+1] == '/' || window[offset+1] == '*' {
+				break loop
+			}
+		}
+
 		switch mask[ch] & base {
 		case delim:
 			break loop
 
 		case space:
-			// Copy space (self-copy before first escape, real copy after);
-			// do not update last — trailing spaces are excluded from output.
 			window[write] = ch
 			write++
 			offset++
@@ -2106,22 +2222,27 @@ loop:
 			if decoded := escapes[esc]; decoded != 0 {
 				window[write] = decoded
 				write++
+				last = write
+			} else if noffset, nwindow, ok := s.newline(offset-1, window); ok {
+				offset, window = noffset, nwindow
+			} else if noffset != offset-1 {
+				return ERROR, nil, 0
 			} else if esc == 'u' {
 				var r rune
-				var ok bool
-				r, offset, window, ok = s.unicode(offset, window)
+				r, offset, window, ok = s.unicode(offset, nwindow)
 				if !ok {
 					return EOF, nil, 0
 				}
 				// write + utf8.UTFMax ≤ offset: safe to encode in-place.
-				write += utf8.EncodeRune(
-					window[write:write+utf8.UTFMax], r)
+				write += utf8.EncodeRune(window[write:write+utf8.UTFMax], r)
+				last = write
 			} else {
+				window = nwindow
 				window[write] = Escape
 				window[write+1] = esc
 				write += 2
+				last = write
 			}
-			last = write
 
 		default:
 			window[write] = ch
@@ -2170,11 +2291,12 @@ loop:
 			window = s.reader.window()
 		}
 
-		if bytes, newline, extend := uspace(window, offset); bytes > 0 {
+		// check and handle unicode whitespace.
+		if bytes, lbreak, extend := uspace(window, offset); bytes > 0 {
 			copy(window[write:write+bytes], window[offset:offset+bytes])
 			write += bytes
 			offset += bytes
-			if newline {
+			if lbreak {
 				line++
 				char = 0
 			} else {
@@ -2192,9 +2314,22 @@ loop:
 		}
 
 		ch := window[offset]
+		// check and break loop on delimiters.
 		kind := mask[ch] & base
 		if kind == delim {
 			break loop
+		}
+		// check and break loop on comments.
+		if ch == '/' {
+			if offset+1 >= len(window) {
+				if s.reader.extend() != 0 {
+					window = s.reader.window()
+
+					continue
+				}
+			} else if window[offset+1] == '/' || window[offset+1] == '*' {
+				break loop
+			}
 		}
 
 		offset++
@@ -2204,9 +2339,22 @@ loop:
 		case space:
 			window[write] = ch
 			write++
-			if ch == '\n' {
+			switch ch {
+			case '\n':
 				line++
 				char = 0
+
+			case '\r':
+				line++
+				char = 0
+				if offset >= len(window) && s.reader.extend() != 0 {
+					window = s.reader.window()
+				}
+				if offset < len(window) && window[offset] == '\n' {
+					window[write] = '\n'
+					write++
+					offset++
+				}
 			}
 
 		case escape:
@@ -2223,23 +2371,30 @@ loop:
 			if decoded := escapes[esc]; decoded != 0 {
 				window[write] = decoded
 				write++
+				last = write
+			} else if noffset, nwindow, ok := s.newline(offset-1, window); ok {
+				offset, window = noffset, nwindow
+				line++
+				char = 0
+			} else if noffset != offset-1 {
+				return ERROR, nil, 0, 0, 0
 			} else if esc == 'u' {
 				var r rune
-				var ok bool
 				start := offset
-				r, offset, window, ok = s.unicode(offset, window)
-				if !ok {
+				if r, offset, window, ok = s.unicode(offset, nwindow); !ok {
 					return EOF, nil, 0, 0, 0
 				}
 				char += offset - start
-				write += utf8.EncodeRune(
-					window[write:write+utf8.UTFMax], r)
+				// write + utf8.UTFMax ≤ offset: safe to encode in-place.
+				write += utf8.EncodeRune(window[write:write+utf8.UTFMax], r)
+				last = write
 			} else {
+				window = nwindow
 				window[write] = Escape
 				window[write+1] = esc
 				write += 2
+				last = write
 			}
-			last = write
 
 		default:
 			window[write] = ch
@@ -2290,4 +2445,187 @@ func (s *scanner) unicode(
 	}
 
 	return rune, offset, window, true
+}
+
+// invalidlb reports whether a literal line break is forbidden in a
+// quoted string for the configured mode.
+func (s *scanner) invalidlb(char byte) bool {
+	return s.mode&Relaxed == 0 &&
+		(char == '\n' || char == '\r')
+}
+
+// newline checks for a JSON5 line terminator at offset and consumes LF,
+// CRLF/CR, U+2028, or U+2029. It returns the updated offset and window. The
+// boolean is true only when a complete newline is permitted by the current
+// mode. For a newline forbidden in Json mode, it advances the offset but
+// returns false. Non-continuations leave the offset unchanged.
+func (s *scanner) newline(
+	offset int, window []byte,
+) (int, []byte, bool) {
+	json := s.mode&Json != 0 && s.mode&Relaxed == 0
+	char := window[offset]
+	switch char {
+	case '\n':
+		return offset + 1, window, !json
+	case '\r':
+		if json {
+			return offset + 1, window, false
+		}
+		if offset+1 >= len(window) && s.reader.extend() != 0 {
+			window = s.reader.window()
+		}
+		offset++
+		if offset < len(window) && window[offset] == '\n' {
+			offset++
+		}
+
+		return offset, window, true
+	case 0xE2:
+		for {
+			if size, _, extend := uspace(window, offset); size > 0 {
+				return offset + size, window, !json
+			} else if !extend || s.reader.extend() == 0 {
+				return offset, window, false
+			}
+			window = s.reader.window()
+		}
+	default:
+		return offset, window, false
+	}
+}
+
+// identifier scans a strict JSON5 unquoted identifier name at an object key.
+func (s *scanner) identifier() (byte, []byte, int, bool) {
+	window := s.reader.window()
+	offset, write, first := 0, 0, true
+	escaped := false
+
+	for {
+		for offset >= len(window) {
+			if s.reader.extend() == 0 {
+				return EOF, nil, 0, false
+			}
+			window = s.reader.window()
+		}
+
+		ch := window[offset]
+		if ch == ':' || mask[ch]&base == space {
+			break
+		}
+		if mask[ch]&base == delim || ch == '/' {
+			return EOF, nil, 0, false
+		}
+
+		if ch == '\\' {
+			for offset+2 >= len(window) {
+				if s.reader.extend() == 0 {
+					return EOF, nil, 0, false
+				}
+				window = s.reader.window()
+			}
+			if offset+2 >= len(window) || window[offset+1] != 'u' {
+				return EOF, nil, 0, false
+			}
+
+			r, next, nwindow, ok := s.unicode(offset+2, window)
+			if !ok {
+				return EOF, nil, 0, false
+			}
+			valid := identifierStartRune(r)
+			if !first {
+				valid = identifierPartRune(r)
+			}
+			if !valid {
+				return EOF, nil, 0, false
+			}
+
+			if !escaped {
+				escaped = true
+				write = offset
+			}
+			write += utf8.EncodeRune(window[write:write+utf8.UTFMax], r)
+			offset, window = next, nwindow
+			first = false
+
+			continue
+		}
+
+		if ch >= utf8.RuneSelf {
+			for !utf8.FullRune(window[offset:]) {
+				if s.reader.extend() == 0 {
+					return EOF, nil, 0, false
+				}
+				window = s.reader.window()
+			}
+			r, size := utf8.DecodeRune(window[offset:])
+			valid := r != utf8.RuneError || size != 1
+			if valid {
+				if first {
+					valid = identifierStartRune(r)
+				} else {
+					valid = identifierPartRune(r)
+				}
+			}
+			if !valid {
+				return EOF, nil, 0, false
+			}
+
+			if escaped {
+				copy(window[write:write+size], window[offset:offset+size])
+				write += size
+			}
+			offset += size
+			first = false
+
+			continue
+		}
+
+		valid := identifierStartRune(rune(ch))
+		if !first {
+			valid = identifierPartRune(rune(ch))
+		}
+		if !valid {
+			return EOF, nil, 0, false
+		}
+
+		if escaped {
+			window[write] = ch
+			write++
+		}
+		offset++
+		first = false
+	}
+
+	if escaped {
+		return Plain, window[:write], offset, true
+	}
+
+	return Plain, window[:offset], offset, true
+}
+
+// identifierStartRune reports whether the rune is a valid starting character
+// for an identifier.
+func identifierStartRune(r rune) bool {
+	if r == '$' || r == '_' {
+		return true
+	}
+	if r < utf8.RuneSelf {
+		return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+	}
+
+	return unicode.IsLetter(r)
+}
+
+// identifierPartRune reports whether the rune is a valid part of an
+// identifier.
+func identifierPartRune(r rune) bool {
+	if r < utf8.RuneSelf {
+		return r == '$' || r == '_' ||
+			r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' ||
+			r >= '0' && r <= '9'
+	}
+
+	return identifierStartRune(r) || unicode.IsDigit(r) ||
+		unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Mc, r) ||
+		unicode.Is(unicode.Pc, r) || r == 0x200C || r == 0x200D
 }

@@ -14,6 +14,9 @@ const (
 	// reader when extending the buffer. It is used to avoid frequent small
 	// reads.
 	minReadSize = newBufferSize >> 2
+	// maxEmptyReads is the maximum number of consecutive empty reads allowed
+	// from the underlying reader before returning an error.
+	maxEmptyReads = 100
 )
 
 // Position is a stream position tuple counted by the reader containing the
@@ -137,12 +140,22 @@ func (r *Reader) SetMode(mode Mode) *Reader {
 // release discards n bytes from the front of the window, updating the line
 // and column position by counting newlines in the released bytes.
 func (r *Reader) release(num int) {
+	cr := r.offset > 0 && r.buffer[r.offset-1] == '\r'
 	for _, c := range r.buffer[r.offset : r.offset+num] {
+		//nolint:staticcheck // priority speed.
 		if c == '\n' {
+			if !cr {
+				r.line++
+			}
+			r.char = 0
+			cr = false
+		} else if c == '\r' {
 			r.line++
 			r.char = 0
+			cr = true
 		} else {
 			r.char++
+			cr = false
 		}
 	}
 	r.offset += num
@@ -242,7 +255,7 @@ func (r *Reader) compare(offset int, expect []byte) bool {
 // return the number of bytes skipped. It extends the window as needed until
 // a non-space byte is encountered.
 //
-//nolint:gocognit // prioritize speed.
+//nolint:gocognit,nestif // prioritize speed.
 //revive:disable-next-line:cognitive-complexity // prioritize speed.
 func (r *Reader) skip() int {
 	offset, line, char := 0, 0, 0
@@ -254,6 +267,20 @@ func (r *Reader) skip() int {
 				if window[offset] == '\n' {
 					line++
 					char = 0
+				} else if window[offset] == '\r' {
+					offset++
+					//revive:disable-next-line:max-control-nesting // priority speed.
+					if offset >= len(window) && r.extend() != 0 {
+						window = r.window()
+					}
+					//revive:disable-next-line:max-control-nesting // priority speed.
+					if offset < len(window) && window[offset] == '\n' {
+						offset++
+					}
+					line++
+					char = 0
+
+					continue
 				} else {
 					char++
 				}
@@ -333,10 +360,21 @@ func (r *Reader) extend() int {
 		remain += r.offset
 	}
 
-	offset, err := r.reader.Read(r.buffer[remain:cap(r.buffer)])
-	// reduce length to the existing plus the data we read.
-	r.buffer = r.buffer[:remain+offset]
-	r.err = err
+	// attempt to read new data into the buffer. The loop will try up to a
+	// default number of times also used in the standard library for this case.
+	for range maxEmptyReads {
+		offset, err := r.reader.Read(r.buffer[remain:cap(r.buffer)])
+		if offset > 0 || err != nil {
+			// reduce length to existing data plus newly read data.
+			r.buffer = r.buffer[:remain+offset]
+			r.err = err
 
-	return offset
+			return offset
+		}
+	}
+
+	r.buffer = r.buffer[:remain]
+	r.err = io.ErrNoProgress
+
+	return 0
 }

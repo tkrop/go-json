@@ -74,9 +74,9 @@ func assertPosition(
 
 // scanParams represents the parameters for scanning tests.
 type scanParams struct {
-	input  string
 	mode   Mode
-	expect []Token
+	input  string
+	expect Tokens
 	pos    []Position
 	skip   []TestType
 }
@@ -101,19 +101,20 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"empty-root-relaxed-whitespace": {
-		input: " ", mode: Relaxed,
+		mode: Relaxed, input: " ",
 		pos:  []Position{{Byte: 1, Line: 0, Char: 1}},
 		skip: []TestType{Number},
 	},
 	"empty-root-relaxed-string-unterminated": {
-		input: `"`, mode: Relaxed,
-		pos:  []Position{{Byte: 0, Line: 0, Char: 0}},
-		skip: []TestType{Number},
+		mode: Relaxed, input: `"`,
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{Byte: 0, Line: 0, Char: 0}},
+		skip:   []TestType{Number},
 	},
 
 	// Invalid comments.
 	"comment-slash": {
-		input: "/", mode: Relaxed,
+		mode: Relaxed, input: "/",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "/"},
 		},
@@ -123,7 +124,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-slash-x": {
-		input: "/x", mode: Relaxed,
+		mode: Relaxed, input: "/x",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "/x"},
 		},
@@ -135,7 +136,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Single-line comments.
 	"comment-single": {
-		input: "// hello world", mode: Strict,
+		mode: Strict, input: "// hello world",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: " hello world"},
 		},
@@ -145,7 +146,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-single-newline": {
-		input: "// hello\nworld", mode: Relaxed,
+		mode: Relaxed, input: "// hello\nworld",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: " hello"},
 			{ctx: RootValue, typ: Plain, token: "world"},
@@ -157,19 +158,19 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-single-return": {
-		input: "// hello\rworld", mode: Relaxed,
+		mode: Relaxed, input: "// hello\rworld",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: " hello"},
 			{ctx: RootValue, typ: Plain, token: "world"},
 		},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
-			{Byte: 14, Line: 0, Char: 14},
-			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 14, Line: 1, Char: 5},
+			{Byte: 14, Line: 1, Char: 5},
 		},
 	},
 	"comment-single-nbsp": {
-		input: "// hello\u00a0world\nrest", mode: Relaxed,
+		mode: Relaxed, input: "// hello\u00a0world\nrest",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: " hello\u00a0world"},
 			{ctx: RootValue, typ: Plain, token: "rest"},
@@ -181,7 +182,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-single-u2028": {
-		input: "// hello\u2028world", mode: Relaxed,
+		mode: Relaxed, input: "// hello\u2028world",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: " hello"},
 			{ctx: RootValue, typ: Plain, token: "world"},
@@ -193,7 +194,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-single-u2029": {
-		input: "// hello\u2029world", mode: Relaxed,
+		mode: Relaxed, input: "// hello\u2029world",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: " hello"},
 			{ctx: RootValue, typ: Plain, token: "world"},
@@ -205,7 +206,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-single-x": {
-		input: "//x", mode: Strict,
+		mode: Strict, input: "//x",
 		expect: []Token{
 			{ctx: RootValue, typ: Comment, token: "x"},
 		},
@@ -214,10 +215,21 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 3, Line: 0, Char: 3},
 		},
 	},
+	"comment-single-json": {
+		mode: Json, input: "// hello",
+		expect: []Token{
+			{ctx: RootValue, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+		skip: []TestType{Number, Quoted},
+	},
 
 	// Multi-line comments.
 	"comment-multi": {
-		input: "/*x*/", mode: Strict,
+		mode: Strict, input: "/*x*/",
 		expect: []Token{{ctx: RootValue, typ: CommentMulti, token: "x"}},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
@@ -225,7 +237,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-multi-null": {
-		input: "/* hello */null", mode: Strict,
+		mode: Strict, input: "/* hello */null",
 		expect: []Token{
 			{ctx: RootValue, typ: CommentMulti, token: " hello "},
 			{ctx: RootValue, typ: Null, token: "null"},
@@ -237,7 +249,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-multi-newline": {
-		input: "/* hello\nworld */", mode: Strict,
+		mode: Strict, input: "/* hello\nworld */",
 		expect: []Token{
 			{ctx: RootValue, typ: CommentMulti, token: " hello\nworld "},
 		},
@@ -246,8 +258,28 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 17, Line: 1, Char: 8},
 		},
 	},
+	"comment-multi-carriage-return": {
+		mode: Strict, input: "/*a\rb*/",
+		expect: []Token{{
+			ctx: RootValue, typ: CommentMulti, token: "a\rb",
+		}},
+		pos: []Position{
+			{Byte: 7, Line: 1, Char: 3},
+			{Byte: 7, Line: 1, Char: 3},
+		},
+	},
+	"comment-multi-crlf": {
+		mode: Strict, input: "/*a\r\nb*/",
+		expect: []Token{{
+			ctx: RootValue, typ: CommentMulti, token: "a\r\nb",
+		}},
+		pos: []Position{
+			{Byte: 8, Line: 1, Char: 3},
+			{Byte: 8, Line: 1, Char: 3},
+		},
+	},
 	"comment-multi-nbsp": {
-		input: "/* hello\u00a0world */", mode: Strict,
+		mode: Strict, input: "/* hello\u00a0world */",
 		expect: []Token{
 			{ctx: RootValue, typ: CommentMulti, token: " hello\u00a0world "},
 		},
@@ -257,7 +289,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-multi-u2028": {
-		input: "/* hello\u2028world */", mode: Strict,
+		mode: Strict, input: "/* hello\u2028world */",
 		expect: []Token{
 			{ctx: RootValue, typ: CommentMulti, token: " hello\u2028world "},
 		},
@@ -267,7 +299,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"comment-multi-u2029": {
-		input: "/* hello\u2029world */", mode: Strict,
+		mode: Strict, input: "/* hello\u2029world */",
 		expect: []Token{
 			{ctx: RootValue, typ: CommentMulti, token: " hello\u2029world "},
 		},
@@ -276,19 +308,70 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 19, Line: 1, Char: 8},
 		},
 	},
-	// TODO: not sure that muli-line with EOF should be accepted.
 	"comment-multi-error": {
-		input: "/*error", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: CommentMulti, token: "error"}},
+		mode: Strict, input: "/*error",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
-			{Byte: 7, Line: 0, Char: 7},
-			{Byte: 7, Line: 0, Char: 7},
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"comment-multi-json": {
+		mode: Json, input: "/* hello */",
+		expect: []Token{
+			{ctx: RootValue, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+		skip: []TestType{Number, Quoted},
+	},
+
+	"plain-block-comment-unterminated": {
+		mode: Relaxed, input: "hello /*error",
+		expect: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello"},
+			{ctx: RootValue, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 6, Line: 0, Char: 6},
+		},
+	},
+	"plain-line-comment-boundary": {
+		mode: Relaxed, input: "hello // comment\nworld",
+		expect: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello"},
+			{ctx: RootValue, typ: Comment, token: " comment"},
+			{ctx: RootValue, typ: Plain, token: "world"},
+		},
+		pos: []Position{
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 16, Line: 0, Char: 16},
+			{Byte: 22, Line: 1, Char: 5},
+			{Byte: 22, Line: 1, Char: 5},
+		},
+	},
+	"plain-block-comment-trailing-space": {
+		mode: Relaxed, input: "hello /* comment */world",
+		expect: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello"},
+			{ctx: RootValue, typ: CommentMulti, token: " comment "},
+			{ctx: RootValue, typ: Plain, token: "world"},
+		},
+		pos: []Position{
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 19, Line: 0, Char: 19},
+			{Byte: 24, Line: 0, Char: 24},
+			{Byte: 24, Line: 0, Char: 24},
 		},
 	},
 
 	// Null tokens.
 	"token-null": {
-		input: "null", mode: Json,
+		mode: Json, input: "null",
 		expect: []Token{{ctx: RootValue, typ: Null, token: "null"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -296,7 +379,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-null-part": {
-		input: "nul", mode: Relaxed,
+		mode: Relaxed, input: "nul",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "nul"}},
 		pos: []Position{
 			{Byte: 3, Line: 0, Char: 3},
@@ -304,7 +387,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-null-mismatch": {
-		input: "nulx", mode: Relaxed,
+		mode: Relaxed, input: "nulx",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "nulx"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -312,7 +395,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-null-extend": {
-		input: "nullx", mode: Relaxed,
+		mode: Relaxed, input: "nullx",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "nullx"}},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
@@ -320,25 +403,25 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-null-space": {
-		input: uspaces + "null" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "null" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Null, token: "null"}},
 		pos: []Position{
-			{Byte: 21, Line: 3, Char: 6},
-			{Byte: 38, Line: 6, Char: 2},
+			{Byte: 21, Line: 4, Char: 6},
+			{Byte: 38, Line: 8, Char: 2},
 		},
 	},
 	"token-null-double": {
-		input: "null" + uspaces_ + "null", mode: Relaxed,
+		mode: Relaxed, input: "null" + uspaces_ + "null",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "null" + uspaces_ + "null"},
 		},
 		pos: []Position{
-			{Byte: 25, Line: 3, Char: 6},
-			{Byte: 25, Line: 3, Char: 6},
+			{Byte: 25, Line: 4, Char: 6},
+			{Byte: 25, Line: 4, Char: 6},
 		},
 	},
 	"token-null-comma": {
-		input: "null,", mode: Json,
+		mode: Json, input: "null,",
 		expect: []Token{
 			{ctx: RootValue, typ: Null, token: "null"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -350,19 +433,19 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-null-space-comma": {
-		input: "null" + uspaces_ + ",", mode: Strict,
+		mode: Strict, input: "null" + uspaces_ + ",",
 		expect: []Token{
 			{ctx: RootValue, typ: Null, token: "null"},
 			{ctx: RootValue, typ: Comma, token: ","},
 		},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
-			{Byte: 22, Line: 3, Char: 3},
-			{Byte: 22, Line: 3, Char: 3},
+			{Byte: 22, Line: 4, Char: 3},
+			{Byte: 22, Line: 4, Char: 3},
 		},
 	},
 	"token-null-comment": {
-		input: "null" + uspaces_ + "// comment\n" + ",", mode: Strict,
+		mode: Strict, input: "null" + uspaces_ + "// comment\n" + ",",
 		expect: []Token{
 			{ctx: RootValue, typ: Null, token: "null"},
 			{ctx: RootValue, typ: Comment, token: " comment"},
@@ -370,13 +453,13 @@ var scanTestCases = map[string]scanParams{
 		},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
-			{Byte: 31, Line: 3, Char: 12},
-			{Byte: 33, Line: 4, Char: 1},
-			{Byte: 33, Line: 4, Char: 1},
+			{Byte: 31, Line: 4, Char: 12},
+			{Byte: 33, Line: 5, Char: 1},
+			{Byte: 33, Line: 5, Char: 1},
 		},
 	},
 	"token-null-comment-multi": {
-		input: "null" + "/* comment */" + ",", mode: Strict,
+		mode: Strict, input: "null" + "/* comment */" + ",",
 		expect: []Token{
 			{ctx: RootValue, typ: Null, token: "null"},
 			{ctx: RootValue, typ: CommentMulti, token: " comment "},
@@ -389,12 +472,16 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 18, Line: 0, Char: 18},
 		},
 	},
-	"token-null-comment-invalid": {
-		input: "null /* comment */ false", mode: Relaxed,
+	"token-null-comment-bool": {
+		mode: Relaxed, input: "null /* comment */ false",
 		expect: []Token{
-			{ctx: RootValue, typ: Plain, token: "null /* comment */ false"},
+			{ctx: RootValue, typ: Plain, token: "null"},
+			{ctx: RootValue, typ: CommentMulti, token: " comment "},
+			{ctx: RootValue, typ: False, token: "false"},
 		},
 		pos: []Position{
+			{Byte: 5, Line: 0, Char: 5},
+			{Byte: 18, Line: 0, Char: 18},
 			{Byte: 24, Line: 0, Char: 24},
 			{Byte: 24, Line: 0, Char: 24},
 		},
@@ -402,7 +489,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Boolean tokens.
 	"token-bool-true": {
-		input: "true", mode: Json,
+		mode: Json, input: "true",
 		expect: []Token{{ctx: RootValue, typ: True, token: "true"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -410,7 +497,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-true-mismatch": {
-		input: "trux", mode: Relaxed,
+		mode: Relaxed, input: "trux",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "trux"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -418,7 +505,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-bool-true-extend": {
-		input: "truex", mode: Relaxed,
+		mode: Relaxed, input: "truex",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "truex"}},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
@@ -426,7 +513,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-bool-false": {
-		input: "false", mode: Json,
+		mode: Json, input: "false",
 		expect: []Token{{ctx: RootValue, typ: False, token: "false"}},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
@@ -434,7 +521,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-false-mismatch": {
-		input: "falsx", mode: Relaxed,
+		mode: Relaxed, input: "falsx",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "falsx"}},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
@@ -442,7 +529,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-bool-false-extend": {
-		input: "falsex", mode: Relaxed,
+		mode: Relaxed, input: "falsex",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "falsex"}},
 		pos: []Position{
 			{Byte: 6, Line: 0, Char: 6},
@@ -450,25 +537,25 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-bool-space": {
-		input: uspaces + "true" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "true" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: True, token: "true"}},
 		pos: []Position{
-			{Byte: 21, Line: 3, Char: 6},
-			{Byte: 38, Line: 6, Char: 2},
+			{Byte: 21, Line: 4, Char: 6},
+			{Byte: 38, Line: 8, Char: 2},
 		},
 	},
 	"token-bool-double": {
-		input: "true" + uspaces_ + "false", mode: Relaxed,
+		mode: Relaxed, input: "true" + uspaces_ + "false",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "true" + uspaces_ + "false"},
 		},
 		pos: []Position{
-			{Byte: 26, Line: 3, Char: 7},
-			{Byte: 26, Line: 3, Char: 7},
+			{Byte: 26, Line: 4, Char: 7},
+			{Byte: 26, Line: 4, Char: 7},
 		},
 	},
 	"token-bool-comma": {
-		input: "true,", mode: Json,
+		mode: Json, input: "true,",
 		expect: []Token{
 			{ctx: RootValue, typ: True, token: "true"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -480,19 +567,19 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"token-bool-space-comma": {
-		input: "false" + uspaces_ + ",", mode: Strict,
+		mode: Strict, input: "false" + uspaces_ + ",",
 		expect: []Token{
 			{ctx: RootValue, typ: False, token: "false"},
 			{ctx: RootValue, typ: Comma, token: ","},
 		},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
-			{Byte: 23, Line: 3, Char: 3},
-			{Byte: 23, Line: 3, Char: 3},
+			{Byte: 23, Line: 4, Char: 3},
+			{Byte: 23, Line: 4, Char: 3},
 		},
 	},
 	"token-bool-comment": {
-		input: "false" + uspaces_ + "// comment\n" + ",", mode: Strict,
+		mode: Strict, input: "false" + uspaces_ + "// comment\n" + ",",
 		expect: []Token{
 			{ctx: RootValue, typ: False, token: "false"},
 			{ctx: RootValue, typ: Comment, token: " comment"},
@@ -500,13 +587,13 @@ var scanTestCases = map[string]scanParams{
 		},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
-			{Byte: 32, Line: 3, Char: 12},
-			{Byte: 34, Line: 4, Char: 1},
-			{Byte: 34, Line: 4, Char: 1},
+			{Byte: 32, Line: 4, Char: 12},
+			{Byte: 34, Line: 5, Char: 1},
+			{Byte: 34, Line: 5, Char: 1},
 		},
 	},
 	"token-bool-comment-multi": {
-		input: "true" + "/* comment */" + ",", mode: Strict,
+		mode: Strict, input: "true" + "/* comment */" + ",",
 		expect: []Token{
 			{ctx: RootValue, typ: True, token: "true"},
 			{ctx: RootValue, typ: CommentMulti, token: " comment "},
@@ -519,12 +606,16 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 18, Line: 0, Char: 18},
 		},
 	},
-	"token-bool-comment-invalid": {
-		input: "true /* comment */ false", mode: Relaxed,
+	"token-bool-comment-bool": {
+		mode: Relaxed, input: "true /* comment */ false",
 		expect: []Token{
-			{ctx: RootValue, typ: Plain, token: "true /* comment */ false"},
+			{ctx: RootValue, typ: Plain, token: "true"},
+			{ctx: RootValue, typ: CommentMulti, token: " comment "},
+			{ctx: RootValue, typ: False, token: "false"},
 		},
 		pos: []Position{
+			{Byte: 5, Line: 0, Char: 5},
+			{Byte: 18, Line: 0, Char: 18},
 			{Byte: 24, Line: 0, Char: 24},
 			{Byte: 24, Line: 0, Char: 24},
 		},
@@ -532,7 +623,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Special numbers.
 	"number-nan": {
-		input: "NaN", mode: Strict,
+		mode: Strict, input: "NaN",
 		expect: []Token{{ctx: RootValue, typ: NaN, token: "NaN"}},
 		pos: []Position{
 			{Byte: 3, Line: 0, Char: 3},
@@ -540,7 +631,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-nan-part": {
-		input: "Na", mode: Relaxed,
+		mode: Relaxed, input: "Na",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "Na"}},
 		pos: []Position{
 			{Byte: 2, Line: 0, Char: 2},
@@ -548,7 +639,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-nan-error": {
-		input: "NaNx", mode: Relaxed,
+		mode: Relaxed, input: "NaNx",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "NaNx"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -556,15 +647,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-nan-space": {
-		input: uspaces + "NaN" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "NaN" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: NaN, token: "NaN"}},
 		pos: []Position{
-			{Byte: 20, Line: 3, Char: 5},
-			{Byte: 37, Line: 6, Char: 2},
+			{Byte: 20, Line: 4, Char: 5},
+			{Byte: 37, Line: 8, Char: 2},
 		},
 	},
 	"number-nan-comma": {
-		input: "NaN,", mode: Strict,
+		mode: Strict, input: "NaN,",
 		expect: []Token{
 			{ctx: RootValue, typ: NaN, token: "NaN"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -576,7 +667,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-nan-pos": {
-		input: "+NaN", mode: Strict,
+		mode: Strict, input: "+NaN",
 		expect: []Token{{ctx: RootValue, typ: NaN, token: "+NaN"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -584,7 +675,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-nan-neg": {
-		input: "-NaN", mode: Strict,
+		mode: Strict, input: "-NaN",
 		expect: []Token{{ctx: RootValue, typ: NaN, token: "-NaN"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -592,7 +683,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-infinity": {
-		input: "Infinity", mode: Strict,
+		mode: Strict, input: "Infinity",
 		expect: []Token{{ctx: RootValue, typ: Infinity, token: "Infinity"}},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
@@ -600,15 +691,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-infinity-space": {
-		input: uspaces + "Infinity" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "Infinity" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Infinity, token: "Infinity"}},
 		pos: []Position{
-			{Byte: 25, Line: 3, Char: 10},
-			{Byte: 42, Line: 6, Char: 2},
+			{Byte: 25, Line: 4, Char: 10},
+			{Byte: 42, Line: 8, Char: 2},
 		},
 	},
 	"number-infinity-comma": {
-		input: "Infinity,", mode: Strict,
+		mode: Strict, input: "Infinity,",
 		expect: []Token{
 			{ctx: RootValue, typ: Infinity, token: "Infinity"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -620,7 +711,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-infinity-neg": {
-		input: "-Infinity", mode: Strict,
+		mode: Strict, input: "-Infinity",
 		expect: []Token{{ctx: RootValue, typ: Infinity, token: "-Infinity"}},
 		pos: []Position{
 			{Byte: 9, Line: 0, Char: 9},
@@ -628,7 +719,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-infinity-pos": {
-		input: "+Infinity", mode: Strict,
+		mode: Strict, input: "+Infinity",
 		expect: []Token{{ctx: RootValue, typ: Infinity, token: "+Infinity"}},
 		pos: []Position{
 			{Byte: 9, Line: 0, Char: 9},
@@ -638,7 +729,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Zero numbers.
 	"number-zero": {
-		input: "0", mode: Json,
+		mode: Json, input: "0",
 		expect: []Token{{ctx: RootValue, typ: Integer, token: "0"}},
 		pos: []Position{
 			{Byte: 1, Line: 0, Char: 1},
@@ -646,15 +737,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-space": {
-		input: uspaces + "0" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "0" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Integer, token: "0"}},
 		pos: []Position{
-			{Byte: 18, Line: 3, Char: 3},
-			{Byte: 35, Line: 6, Char: 2},
+			{Byte: 18, Line: 4, Char: 3},
+			{Byte: 35, Line: 8, Char: 2},
 		},
 	},
 	"number-zero-comma": {
-		input: "0,", mode: Json,
+		mode: Json, input: "0,",
 		expect: []Token{
 			{ctx: RootValue, typ: Integer, token: "0"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -666,7 +757,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-twice": {
-		input: "0 0", mode: Relaxed,
+		mode: Relaxed, input: "0 0",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0 0"}},
 		pos: []Position{
 			{Byte: 3, Line: 0, Char: 3},
@@ -674,7 +765,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-neg": {
-		input: "-0", mode: Json,
+		mode: Json, input: "-0",
 		expect: []Token{{ctx: RootValue, typ: Integer, token: "-0"}},
 		pos: []Position{
 			{Byte: 2, Line: 0, Char: 2},
@@ -682,7 +773,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-pos": {
-		input: "+0", mode: Strict,
+		mode: Strict, input: "+0",
 		expect: []Token{{ctx: RootValue, typ: Integer, token: "+0"}},
 		pos: []Position{
 			{Byte: 2, Line: 0, Char: 2},
@@ -690,7 +781,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-int": {
-		input: "0000", mode: Relaxed,
+		mode: Relaxed, input: "0000",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0000"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -698,7 +789,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-float": {
-		input: "0000.0000", mode: Relaxed,
+		mode: Relaxed, input: "0000.0000",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0000.0000"}},
 		pos: []Position{
 			{Byte: 9, Line: 0, Char: 9},
@@ -706,7 +797,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-hex": {
-		input: "0000x1010", mode: Relaxed,
+		mode: Relaxed, input: "0000x1010",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0000x1010"}},
 		pos: []Position{
 			{Byte: 9, Line: 0, Char: 9},
@@ -714,7 +805,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-zero-complex": {
-		input: "0000+0000i", mode: Relaxed,
+		mode: Relaxed, input: "0000+0000i",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0000+0000i"}},
 		pos: []Position{
 			{Byte: 10, Line: 0, Char: 10},
@@ -724,7 +815,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Integer numbers.
 	"number-int": {
-		input: "12345678", mode: Json,
+		mode: Json, input: "12345678",
 		expect: []Token{{ctx: RootValue, typ: Integer, token: "12345678"}},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
@@ -732,15 +823,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-int-space": {
-		input: uspaces + "12345678" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "12345678" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Integer, token: "12345678"}},
 		pos: []Position{
-			{Byte: 25, Line: 3, Char: 10},
-			{Byte: 42, Line: 6, Char: 2},
+			{Byte: 25, Line: 4, Char: 10},
+			{Byte: 42, Line: 8, Char: 2},
 		},
 	},
 	"number-int-comma": {
-		input: "12345678,", mode: Json,
+		mode: Json, input: "12345678,",
 		expect: []Token{
 			{ctx: RootValue, typ: Integer, token: "12345678"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -752,7 +843,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-int-neg": {
-		input: "-2197191237916642", mode: Json,
+		mode: Json, input: "-2197191237916642",
 		expect: []Token{
 			{ctx: RootValue, typ: Integer, token: "-2197191237916642"},
 		},
@@ -762,7 +853,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-int-pos": {
-		input: "+2198137762017356", mode: Strict,
+		mode: Strict, input: "+2198137762017356",
 		expect: []Token{
 			{ctx: RootValue, typ: Integer, token: "+2198137762017356"},
 		},
@@ -772,7 +863,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-int-extend": {
-		input: "1\xC2\xA0,", mode: Strict,
+		mode: Strict, input: "1\xC2\xA0,",
 		expect: []Token{
 			{ctx: RootValue, typ: Integer, token: "1"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -784,16 +875,16 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-int-uspace-eof": {
-		input: "1\xC2", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "1\xC2",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"number-int-uspace-fallback": {
-		input: "1\xC2", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "1\xC2",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
@@ -802,7 +893,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Dot non-decimal numbers.
 	"number-dot-alpha": {
-		input: ".abc", mode: Relaxed,
+		mode: Relaxed, input: ".abc",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: ".abc"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -810,15 +901,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-dot-space": {
-		input: uspaces + "." + uspaces_, mode: Relaxed,
+		mode: Relaxed, input: uspaces + "." + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "."}},
 		pos: []Position{
-			{Byte: 35, Line: 6, Char: 2},
-			{Byte: 35, Line: 6, Char: 2},
+			{Byte: 35, Line: 8, Char: 2},
+			{Byte: 35, Line: 8, Char: 2},
 		},
 	},
 	"number-dot-comma": {
-		input: ".,", mode: Relaxed,
+		mode: Relaxed, input: ".,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "."},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -832,7 +923,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Decimal numbers.
 	"number-float": {
-		input: "12345678901.23456789012", mode: Json,
+		mode: Json, input: "12345678901.23456789012",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "12345678901.23456789012"},
 		},
@@ -842,7 +933,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-zero": {
-		input: "0.123456789012", mode: Json,
+		mode: Json, input: "0.123456789012",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "0.123456789012"},
 		},
@@ -852,7 +943,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-zero-exp": {
-		input: "0e5", mode: Json,
+		mode: Json, input: "0e5",
 		expect: []Token{{ctx: RootValue, typ: Decimal, token: "0e5"}},
 		pos: []Position{
 			{Byte: 3, Line: 0, Char: 3},
@@ -860,7 +951,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-dot-stop": {
-		input: "12345678901234.", mode: Strict,
+		mode: Strict, input: "12345678901234.",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "12345678901234."},
 		},
@@ -870,7 +961,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-dot-start": {
-		input: ".123456789012e-12", mode: Strict,
+		mode: Strict, input: ".123456789012e-12",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: ".123456789012e-12"},
 		},
@@ -880,17 +971,17 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-space": {
-		input: uspaces + "12345678901.23456789012e-12" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "12345678901.23456789012e-12" + uspaces_,
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "12345678901.23456789012e-12"},
 		},
 		pos: []Position{
-			{Byte: 44, Line: 3, Char: 29},
-			{Byte: 61, Line: 6, Char: 2},
+			{Byte: 44, Line: 4, Char: 29},
+			{Byte: 61, Line: 8, Char: 2},
 		},
 	},
 	"number-float-comma": {
-		input: "12345678901.23456789012e-12,", mode: Json,
+		mode: Json, input: "12345678901.23456789012e-12,",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "12345678901.23456789012e-12"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -902,7 +993,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-neg": {
-		input: "-987654321012345.6789098e-12", mode: Json,
+		mode: Json, input: "-987654321012345.6789098e-12",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "-987654321012345.6789098e-12"},
 		},
@@ -912,7 +1003,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-pos": {
-		input: "+543.2101234567890123456e+7", mode: Strict,
+		mode: Strict, input: "+543.2101234567890123456e+7",
 		expect: []Token{
 			{ctx: RootValue, typ: Decimal, token: "+543.2101234567890123456e+7"},
 		},
@@ -924,7 +1015,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Invalid decimal numbers.
 	"number-float-sign-invalid": {
-		input: "0e+a", mode: Relaxed,
+		mode: Relaxed, input: "0e+a",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0e+a"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -932,7 +1023,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-invalid-char": {
-		input: "1.2a", mode: Relaxed,
+		mode: Relaxed, input: "1.2a",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "1.2a"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -940,7 +1031,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-invalid-sign": {
-		input: "1e+a", mode: Relaxed,
+		mode: Relaxed, input: "1e+a",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "1e+a"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -948,7 +1039,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-invalid-digit": {
-		input: "1e2a", mode: Relaxed,
+		mode: Relaxed, input: "1e2a",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "1e2a"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -956,7 +1047,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-float-invalid-letter": {
-		input: "1ea", mode: Relaxed,
+		mode: Relaxed, input: "1ea",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "1ea"}},
 		pos: []Position{
 			{Byte: 3, Line: 0, Char: 3},
@@ -966,7 +1057,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Hexadecimal numbers.
 	"number-hex": {
-		input: "0x98ca3fe4", mode: Strict,
+		mode: Strict, input: "0x98ca3fe4",
 		expect: []Token{
 			{ctx: RootValue, typ: HexaDecimal, token: "0x98ca3fe4"},
 		},
@@ -976,17 +1067,17 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-hex-space": {
-		input: uspaces + "0x98ca3fe4" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "0x98ca3fe4" + uspaces_,
 		expect: []Token{
 			{ctx: RootValue, typ: HexaDecimal, token: "0x98ca3fe4"},
 		},
 		pos: []Position{
-			{Byte: 27, Line: 3, Char: 12},
-			{Byte: 44, Line: 6, Char: 2},
+			{Byte: 27, Line: 4, Char: 12},
+			{Byte: 44, Line: 8, Char: 2},
 		},
 	},
 	"number-hex-comma": {
-		input: "0x98ca3fe4,", mode: Strict,
+		mode: Strict, input: "0x98ca3fe4,",
 		expect: []Token{
 			{ctx: RootValue, typ: HexaDecimal, token: "0x98ca3fe4"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -998,7 +1089,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-hex-neg": {
-		input: "-0x0101010101010101", mode: Strict,
+		mode: Strict, input: "-0x0101010101010101",
 		expect: []Token{
 			{ctx: RootValue, typ: HexaDecimal, token: "-0x0101010101010101"},
 		},
@@ -1008,7 +1099,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-hex-pos": {
-		input: "+0xefefefefefefefef", mode: Strict,
+		mode: Strict, input: "+0xefefefefefefefef",
 		expect: []Token{
 			{ctx: RootValue, typ: HexaDecimal, token: "+0xefefefefefefefef"},
 		},
@@ -1018,7 +1109,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-hex-invalid": {
-		input: "0xG", mode: Relaxed,
+		mode: Relaxed, input: "0xG",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "0xG"}},
 		pos: []Position{
 			{Byte: 3, Line: 0, Char: 3},
@@ -1026,7 +1117,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-hex-digit-prefix": {
-		input: "1x2,", mode: Strict,
+		mode: Strict, input: "1x2,",
 		expect: []Token{
 			{ctx: RootValue, typ: HexaDecimal, token: "1x2"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1040,7 +1131,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Complex numbers.
 	"number-complex": {
-		input: "123.45+67.89e-2i", mode: Extended,
+		mode: Extended, input: "123.45+67.89e-2i",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "123.45+67.89e-2i"},
 		},
@@ -1050,7 +1141,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-zero": {
-		input: "0i,", mode: Extended,
+		mode: Extended, input: "0i,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "0i"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1062,7 +1153,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-one": {
-		input: "1i,", mode: Extended,
+		mode: Extended, input: "1i,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "1i"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1074,7 +1165,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-zero-sign": {
-		input: "0+1i,", mode: Extended,
+		mode: Extended, input: "0+1i,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "0+1i"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1086,7 +1177,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-virtual": {
-		input: "123.45i", mode: Extended,
+		mode: Extended, input: "123.45i",
 		expect: []Token{{ctx: RootValue, typ: Complex, token: "123.45i"}},
 		pos: []Position{
 			{Byte: 7, Line: 0, Char: 7},
@@ -1094,7 +1185,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-short-comma": {
-		input: "1+i,", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "1+i,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "1+i"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1106,17 +1197,17 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-space": {
-		input: uspaces + "123.45+67.89e-2i" + uspaces_, mode: Extended,
+		mode: Extended, input: uspaces + "123.45+67.89e-2i" + uspaces_,
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "123.45+67.89e-2i"},
 		},
 		pos: []Position{
-			{Byte: 33, Line: 3, Char: 18},
-			{Byte: 50, Line: 6, Char: 2},
+			{Byte: 33, Line: 4, Char: 18},
+			{Byte: 50, Line: 8, Char: 2},
 		},
 	},
 	"number-complex-comma": {
-		input: "123.45+67.89e-2i,", mode: Extended,
+		mode: Extended, input: "123.45+67.89e-2i,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "123.45+67.89e-2i"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1128,7 +1219,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-neg": {
-		input: "-987.65e-2-43.21e-2i", mode: Extended,
+		mode: Extended, input: "-987.65e-2-43.21e-2i",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "-987.65e-2-43.21e-2i"},
 		},
@@ -1138,7 +1229,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-pos": {
-		input: "+456.78e+2+98.76e+2i", mode: Extended,
+		mode: Extended, input: "+456.78e+2+98.76e+2i",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "+456.78e+2+98.76e+2i"},
 		},
@@ -1148,7 +1239,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-first-plus": {
-		input: "1i+2,", mode: Extended,
+		mode: Extended, input: "1i+2,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "1i+2"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1160,7 +1251,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-first-minus": {
-		input: "1i-2,", mode: Extended,
+		mode: Extended, input: "1i-2,",
 		expect: []Token{
 			{ctx: RootValue, typ: Complex, token: "1i-2"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1172,7 +1263,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-first-no-sign": {
-		input: "i386,", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "i386,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "i386"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1184,7 +1275,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-terminal-numeric": {
-		input: "1+2+3i,", mode: Extended,
+		mode: Extended, input: "1+2+3i,",
 		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
@@ -1193,7 +1284,7 @@ var scanTestCases = map[string]scanParams{
 		skip: []TestType{Next},
 	},
 	"number-complex-terminal-invalid": {
-		input: "1+2a,", mode: Extended,
+		mode: Extended, input: "1+2a,",
 		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
@@ -1202,7 +1293,7 @@ var scanTestCases = map[string]scanParams{
 		skip: []TestType{Next},
 	},
 	"number-complex-fail-numeric": {
-		input: "1+2+3i,", mode: Relaxed,
+		mode: Relaxed, input: "1+2+3i,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "1+2+3i"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1214,7 +1305,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-fail-invalid": {
-		input: "1+2a,", mode: Relaxed,
+		mode: Relaxed, input: "1+2a,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "1+2a"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1226,7 +1317,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-invalid": {
-		input: "invalid", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "invalid",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "invalid"},
 		},
@@ -1236,7 +1327,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-first-tail": {
-		input: "1ix,", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "1ix,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "1ix"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1248,7 +1339,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-second-plus": {
-		input: "1+2i+3,", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "1+2i+3,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "1+2i+3"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1260,7 +1351,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-second-minus": {
-		input: "1+2i-3,", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "1+2i-3,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "1+2i-3"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1272,7 +1363,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"number-complex-second-tail": {
-		input: "1+2ix,", mode: Relaxed | Extended,
+		mode: Relaxed | Extended, input: "1+2ix,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "1+2ix"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1286,7 +1377,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Simple strings.
 	"string-short": {
-		input: "hi", mode: Relaxed,
+		mode: Relaxed, input: "hi",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hi"}},
 		pos: []Position{
 			{Byte: 2, Line: 0, Char: 2},
@@ -1294,7 +1385,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-word": {
-		input: "hello", mode: Relaxed,
+		mode: Relaxed, input: "hello",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello"}},
 		pos: []Position{
 			{Byte: 5, Line: 0, Char: 5},
@@ -1302,15 +1393,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-word-space": {
-		input: uspaces + "hello" + uspaces_, mode: Relaxed,
+		mode: Relaxed, input: uspaces + "hello" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello"}},
 		pos: []Position{
-			{Byte: 39, Line: 6, Char: 2},
-			{Byte: 39, Line: 6, Char: 2},
+			{Byte: 39, Line: 8, Char: 2},
+			{Byte: 39, Line: 8, Char: 2},
 		},
 	},
 	"string-word-newline": {
-		input: "\nhello", mode: Relaxed,
+		mode: Relaxed, input: "\nhello",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello"}},
 		pos: []Position{
 			{Byte: 6, Line: 1, Char: 5},
@@ -1318,7 +1409,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-word-comma": {
-		input: " hello ,", mode: Relaxed,
+		mode: Relaxed, input: " hello ,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "hello"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1330,7 +1421,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-words": {
-		input: "hello world", mode: Relaxed,
+		mode: Relaxed, input: "hello world",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello world"}},
 		pos: []Position{
 			{Byte: 11, Line: 0, Char: 11},
@@ -1338,15 +1429,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-words-space": {
-		input: uspaces + "hello world" + uspaces_, mode: Relaxed,
+		mode: Relaxed, input: uspaces + "hello world" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello world"}},
 		pos: []Position{
-			{Byte: 45, Line: 6, Char: 2},
-			{Byte: 45, Line: 6, Char: 2},
+			{Byte: 45, Line: 8, Char: 2},
+			{Byte: 45, Line: 8, Char: 2},
 		},
 	},
 	"string-words-comma": {
-		input: " hello world ,", mode: Relaxed,
+		mode: Relaxed, input: " hello world ,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "hello world"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1357,10 +1448,26 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 14, Line: 0, Char: 14},
 		},
 	},
+	"string-text-nested-delimiter": {
+		mode: Relaxed, input: "hello[world]",
+		expect: []Token{
+			{ctx: RootValue, typ: Plain, token: "hello"},
+			{ctx: RootValue, typ: ArrayStart, token: "["},
+			{ctx: ArrayValue, typ: Plain, token: "world"},
+			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
+		},
+		pos: []Position{
+			{Byte: 5, Line: 0, Char: 5},
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 11, Line: 0, Char: 11},
+			{Byte: 12, Line: 0, Char: 12},
+			{Byte: 12, Line: 0, Char: 12},
+		},
+	},
 	"string-text": {
+		mode: Relaxed,
 		input: "A long sentence that represents a typical " +
 			"description field without any escaping needed here.",
-		mode: Relaxed,
 		expect: []Token{{
 			ctx: RootValue, typ: Plain,
 			token: "A long sentence that represents a typical " +
@@ -1372,7 +1479,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-raw": {
-		input: "hello 'world'" + uescapes_, mode: Relaxed,
+		mode: Relaxed, input: "hello 'world'" + uescapes_,
 		expect: []Token{{
 			ctx: RootValue, typ: Plain, token: "hello 'world'" + uescapes,
 		}},
@@ -1382,19 +1489,78 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-escape": {
-		input: "hello 'world'" + uescapes, mode: Relaxed,
+		mode: Relaxed, input: "hello 'world'" + uescapes,
 		expect: []Token{{
 			ctx: RootValue, typ: Plain, token: "hello 'world'" + uescapes,
 		}},
 		pos: []Position{
-			{Byte: 23, Line: 1, Char: 9},
-			{Byte: 23, Line: 1, Char: 9},
+			{Byte: 23, Line: 2, Char: 4},
+			{Byte: 23, Line: 2, Char: 4},
+		},
+	},
+	"string-text-continuation-lf": {
+		mode: Relaxed, input: "hello\\\nworld",
+		expect: []Token{{ctx: RootValue, typ: Plain, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 12, Line: 1, Char: 5},
+			{Byte: 12, Line: 1, Char: 5},
+		},
+	},
+	"string-text-continuation-crlf": {
+		mode: Relaxed, input: "hello\\\r\nworld",
+		expect: []Token{{ctx: RootValue, typ: Plain, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 13, Line: 1, Char: 5},
+			{Byte: 13, Line: 1, Char: 5},
+		},
+	},
+	"string-text-literal-crlf": {
+		mode: Relaxed, input: "hello\r\nworld",
+		expect: []Token{{
+			ctx: RootValue, typ: Plain,
+			token: "hello\r\nworld",
+		}},
+		pos: []Position{
+			{Byte: 12, Line: 1, Char: 5},
+			{Byte: 12, Line: 1, Char: 5},
+		},
+	},
+	"string-text-continuation-cr": {
+		mode: Relaxed, input: "hello\\\rworld",
+		expect: []Token{{ctx: RootValue, typ: Plain, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 12, Line: 1, Char: 5},
+			{Byte: 12, Line: 1, Char: 5},
+		},
+	},
+	"string-text-continuation-u2028": {
+		mode: Relaxed, input: "hello\\\u2028world",
+		expect: []Token{{ctx: RootValue, typ: Plain, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 5},
+			{Byte: 14, Line: 1, Char: 5},
+		},
+	},
+	"string-text-continuation-u2029": {
+		mode: Relaxed, input: "hello\\\u2029world",
+		expect: []Token{{ctx: RootValue, typ: Plain, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 5},
+			{Byte: 14, Line: 1, Char: 5},
+		},
+	},
+	"string-text-continuation-spaces": {
+		mode: Relaxed, input: "hello \\\n world",
+		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello  world"}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
 		},
 	},
 	"string-text-escape-rare": {
+		mode: Relaxed,
 		input: "First segment of about forty characters long. " +
 			"'Then' second segment of equal length too.",
-		mode: Relaxed,
 		expect: []Token{{
 			ctx: RootValue, typ: Plain,
 			token: "First segment of about forty characters long. " +
@@ -1406,7 +1572,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-escape-known": {
-		input: "hello\\nworld", mode: Relaxed,
+		mode: Relaxed, input: "hello\\nworld",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hello\nworld"}},
 		pos: []Position{
 			{Byte: 12, Line: 0, Char: 12},
@@ -1414,7 +1580,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-escape-known-delim": {
-		input: "hello\\nworld,", mode: Relaxed,
+		mode: Relaxed, input: "hello\\nworld,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "hello\nworld"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1426,7 +1592,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-escape-delim": {
-		input: "hello\\n,", mode: Relaxed,
+		mode: Relaxed, input: "hello\\n,",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "hello\n"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1438,7 +1604,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-escape-unicode": {
-		input: "hi\\u0041bye", mode: Relaxed,
+		mode: Relaxed, input: "hi\\u0041bye",
 		expect: []Token{{ctx: RootValue, typ: Plain, token: "hiAbye"}},
 		pos: []Position{
 			{Byte: 11, Line: 0, Char: 11},
@@ -1446,7 +1612,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-text-escape-probe-unknown": {
-		input: "hello\\n\\qworld", mode: Relaxed,
+		mode: Relaxed, input: "hello\\n\\qworld",
 		expect: []Token{
 			{ctx: RootValue, typ: Plain, token: "hello\n\\qworld"},
 		},
@@ -1455,10 +1621,52 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 14, Line: 0, Char: 14},
 		},
 	},
+	"string-text-eof-escape": {
+		mode: Strict, input: "hello\\",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Next, Number},
+	},
+	"string-text-eof-uspace": {
+		mode: Strict, input: "hello\xC2",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Next, Number},
+	},
+	"string-text-unicode-invalid": {
+		mode: Strict, input: "hello\\u!!!!,",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Next, Number},
+	},
+	"string-text-continuation-cr-json": {
+		mode: Json, input: "hello\\\rworld",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Next, Number},
+	},
+	"string-text-eof-escape-relaxed": {
+		mode: Relaxed, input: "hello\\",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
+	"string-text-eof-uspace-relaxed": {
+		mode: Relaxed, input: "hello\xC2",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
+	"string-text-unicode-invalid-relaxed": {
+		mode: Relaxed, input: "hello\\u!!!!,",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
 
 	// Single quoted strings.
 	"string-quote-single-short": {
-		input: "'hi'", mode: Strict,
+		mode: Strict, input: "'hi'",
 		expect: []Token{{ctx: RootValue, typ: Quote, token: "hi"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -1466,7 +1674,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-word": {
-		input: "'hello!'", mode: Strict,
+		mode: Strict, input: "'hello!'",
 		expect: []Token{{ctx: RootValue, typ: Quote, token: "hello!"}},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
@@ -1474,7 +1682,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-words": {
-		input: "'hello \"world\"'", mode: Strict,
+		mode: Strict, input: "'hello \"world\"'",
 		expect: []Token{
 			{ctx: RootValue, typ: Quote, token: "hello \"world\""},
 		},
@@ -1484,17 +1692,17 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-space": {
-		input: uspaces + "'hello \\'world\\''" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "'hello \\'world\\''" + uspaces_,
 		expect: []Token{
 			{ctx: RootValue, typ: Quote, token: "hello 'world'"},
 		},
 		pos: []Position{
-			{Byte: 34, Line: 3, Char: 19},
-			{Byte: 51, Line: 6, Char: 2},
+			{Byte: 34, Line: 4, Char: 19},
+			{Byte: 51, Line: 8, Char: 2},
 		},
 	},
 	"string-quote-single-comma": {
-		input: "'hello \\'world\\'' ,", mode: Strict,
+		mode: Strict, input: "'hello \\'world\\'' ,",
 		expect: []Token{
 			{ctx: RootValue, typ: Quote, token: "hello 'world'"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1506,9 +1714,9 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-text": {
+		mode: Strict,
 		input: "'A long sentence that represents a typical " +
 			"description field without any escaping needed here.'",
-		mode: Strict,
 		expect: []Token{{
 			ctx: RootValue, typ: Quote,
 			token: "A long sentence that represents a typical " +
@@ -1520,7 +1728,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-raw": {
-		input: "'hello \\'world\\'" + uescapes_ + "'", mode: Extended,
+		mode: Extended, input: "'hello \\'world\\'" + uescapes_ + "'",
 		expect: []Token{{
 			ctx: RootValue, typ: Quote, token: "hello 'world'" + uescapes,
 		}},
@@ -1530,19 +1738,20 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-escape": {
-		input: "'hello \\'world\\'" + uescapes + "'", mode: Extended,
+		mode:  Relaxed | Extended,
+		input: "'hello \\'world\\'" + uescapes + "'",
 		expect: []Token{{
 			ctx: RootValue, typ: Quote, token: "hello 'world'" + uescapes,
 		}},
 		pos: []Position{
-			{Byte: 27, Line: 1, Char: 10},
-			{Byte: 27, Line: 1, Char: 10},
+			{Byte: 27, Line: 2, Char: 5},
+			{Byte: 27, Line: 2, Char: 5},
 		},
 	},
 	"string-quote-single-escape-rare": {
+		mode: Strict,
 		input: "'First segment of about forty characters long. " +
 			"\\'Then\\' second segment of equal length too.'",
-		mode: Strict,
 		expect: []Token{{
 			ctx: RootValue, typ: Quote,
 			token: "First segment of about forty characters long. " +
@@ -1554,7 +1763,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-bulk-unicode": {
-		input: "'\\u0041'", mode: Strict,
+		mode: Strict, input: "'\\u0041'",
 		expect: []Token{{ctx: RootValue, typ: Quote, token: "A"}},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
@@ -1562,47 +1771,125 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-newline": {
-		input: "'hello\nworld'", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: Quote, token: "hello\nworld"}},
+		mode: Strict, input: "'hello\nworld'",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
-			{Byte: 13, Line: 1, Char: 6},
-			{Byte: 13, Line: 1, Char: 6},
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-single-newline-short": {
-		input: "'\n'", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: Quote, token: "\n"}},
+		mode: Strict, input: "'\n'",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
-			{Byte: 3, Line: 1, Char: 1},
-			{Byte: 3, Line: 1, Char: 1},
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-single-carriage-return": {
+		mode: Strict, input: "'hello\rworld'",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-single-newline-relaxed": {
+		mode: Relaxed, input: "'hello\nworld'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "hello\nworld",
+		}},
+		pos: []Position{
+			{Byte: 13, Line: 1, Char: 6},
+			{Byte: 13, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-single-escaped-newline": {
+		mode: Strict, input: "'hello\\nworld'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "hello\nworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 14, Line: 0, Char: 14},
+		},
+	},
+	"string-quote-single-continuation": {
+		mode: Strict, input: "'hello\\\nworld'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-single-continuation-crlf": {
+		mode: Strict, input: "'hello\\\r\nworld'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 15, Line: 1, Char: 6},
+			{Byte: 15, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-single-continuation-cr": {
+		mode: Strict, input: "'hello\\\rworld'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-single-continuation-u2028": {
+		mode: Strict, input: "'hello\\\u2028world'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 16, Line: 1, Char: 6},
+			{Byte: 16, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-single-continuation-u2029": {
+		mode: Strict, input: "'hello\\\u2029world'",
+		expect: []Token{{
+			ctx: RootValue, typ: Quote, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 16, Line: 1, Char: 6},
+			{Byte: 16, Line: 1, Char: 6},
 		},
 	},
 	"string-quote-single-eof": {
-		input: "'hello", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "'hello",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-single-eof-escape": {
-		input: "'hello\\", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "'hello\\",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-single-eof-probe": {
-		input: "'hello\\n", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "'hello\\n",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-single-probe-unknown": {
-		input: "'hello\\n\\q'", mode: Strict,
+		mode: Strict, input: "'hello\\n\\q'",
 		expect: []Token{
 			{ctx: RootValue, typ: Quote, token: "hello\n\\q"},
 		},
@@ -1612,7 +1899,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-single-probe-unicode": {
-		input: "'hello\\n\\u0041'", mode: Strict,
+		mode: Strict, input: "'hello\\n\\u0041'",
 		expect: []Token{
 			{ctx: RootValue, typ: Quote, token: "hello\nA"},
 		},
@@ -1624,7 +1911,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Double quoted strings.
 	"string-quote-double-short": {
-		input: "\"hi\"", mode: Json,
+		mode: Json, input: "\"hi\"",
 		expect: []Token{{ctx: RootValue, typ: String, token: "hi"}},
 		pos: []Position{
 			{Byte: 4, Line: 0, Char: 4},
@@ -1632,7 +1919,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-word": {
-		input: "\"hello!\"", mode: Json,
+		mode: Json, input: "\"hello!\"",
 		expect: []Token{{ctx: RootValue, typ: String, token: "hello!"}},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
@@ -1640,7 +1927,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-words": {
-		input: "\"hello world\"", mode: Json,
+		mode: Json, input: "\"hello world\"",
 		expect: []Token{{ctx: RootValue, typ: String, token: "hello world"}},
 		pos: []Position{
 			{Byte: 13, Line: 0, Char: 13},
@@ -1648,15 +1935,15 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-space": {
-		input: uspaces + "\"hello world\"" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "\"hello world\"" + uspaces_,
 		expect: []Token{{ctx: RootValue, typ: String, token: "hello world"}},
 		pos: []Position{
-			{Byte: 30, Line: 3, Char: 15},
-			{Byte: 47, Line: 6, Char: 2},
+			{Byte: 30, Line: 4, Char: 15},
+			{Byte: 47, Line: 8, Char: 2},
 		},
 	},
 	"string-quote-double-comma": {
-		input: "\"hello world\" ,", mode: Strict,
+		mode: Strict, input: "\"hello world\" ,",
 		expect: []Token{
 			{ctx: RootValue, typ: String, token: "hello world"},
 			{ctx: RootValue, typ: Comma, token: ","},
@@ -1668,9 +1955,9 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-text": {
+		mode: Strict,
 		input: "\"A long sentence that represents a typical " +
 			"description field without any escaping needed here.\"",
-		mode: Strict,
 		expect: []Token{{
 			ctx: RootValue, typ: String,
 			token: "A long sentence that represents a typical " +
@@ -1682,7 +1969,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-raw": {
-		input: "\"hello \\\"world\\\"" + uescapes_ + "\"", mode: Strict,
+		mode: Strict, input: "\"hello \\\"world\\\"" + uescapes_ + "\"",
 		expect: []Token{
 			{ctx: RootValue, typ: String, token: "hello \"world\"" + uescapes},
 		},
@@ -1692,19 +1979,19 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-escape": {
-		input: "\"hello \\\"world\\\"" + uescapes + "\"", mode: Strict,
+		mode: Relaxed, input: "\"hello \\\"world\\\"" + uescapes + "\"",
 		expect: []Token{
 			{ctx: RootValue, typ: String, token: "hello \"world\"" + uescapes},
 		},
 		pos: []Position{
-			{Byte: 27, Line: 1, Char: 10},
-			{Byte: 27, Line: 1, Char: 10},
+			{Byte: 27, Line: 2, Char: 5},
+			{Byte: 27, Line: 2, Char: 5},
 		},
 	},
 	"string-quote-double-escape-rare": {
+		mode: Strict,
 		input: "\"First segment of about forty characters long. " +
 			"\\\"Then\\\" second segment of equal length too.\"",
-		mode: Strict,
 		expect: []Token{{
 			ctx: RootValue, typ: String,
 			token: "First segment of about forty characters long. " +
@@ -1716,7 +2003,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-bulk-unicode": {
-		input: "\"\\u0041\"", mode: Json,
+		mode: Json, input: "\"\\u0041\"",
 		expect: []Token{{ctx: RootValue, typ: String, token: "A"}},
 		pos: []Position{
 			{Byte: 8, Line: 0, Char: 8},
@@ -1724,47 +2011,273 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-newline": {
-		input: "\"hello\nworld\"", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: String, token: "hello\nworld"}},
+		mode: Strict, input: "\"hello\nworld\"",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
-			{Byte: 13, Line: 1, Char: 6},
-			{Byte: 13, Line: 1, Char: 6},
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-double-newline-short": {
-		input: "\"\n\"", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: String, token: "\n"}},
+		mode: Strict, input: "\"\n\"",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
 		pos: []Position{
-			{Byte: 3, Line: 1, Char: 1},
-			{Byte: 3, Line: 1, Char: 1},
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-double-newline-json-relaxed": {
+		mode: Json | Relaxed, input: "\"hello\nworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello\nworld",
+		}},
+		pos: []Position{
+			{Byte: 13, Line: 1, Char: 6},
+			{Byte: 13, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-carriage-return-json-relaxed": {
+		mode: Json | Relaxed, input: "\"hello\rworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello\rworld",
+		}},
+		pos: []Position{
+			{Byte: 13, Line: 1, Char: 6},
+			{Byte: 13, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-crlf-json-relaxed": {
+		mode: Json | Relaxed, input: "\"hello\r\nworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello\r\nworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-escaped-newline-json": {
+		mode: Json, input: "\"hello\\nworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello\nworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 14, Line: 0, Char: 14},
+		},
+	},
+	"string-quote-double-continuation-crlf-chunked": {
+		mode: Strict, input: "\"hello\\\r\nworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 15, Line: 1, Char: 6},
+			{Byte: 15, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-crlf": {
+		mode: Strict, input: "\"hello\\\r\nworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 15, Line: 1, Char: 6},
+			{Byte: 15, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-lf": {
+		mode: Strict, input: "\"hello\\\nworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-cr": {
+		mode: Strict, input: "\"hello\\\rworld\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-u2028": {
+		mode: Strict, input: "\"hello\\\u2028world\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 16, Line: 1, Char: 6},
+			{Byte: 16, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-u2029": {
+		mode: Strict, input: "\"hello\\\u2029world\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "helloworld",
+		}},
+		pos: []Position{
+			{Byte: 16, Line: 1, Char: 6},
+			{Byte: 16, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-json-relaxed-lf": {
+		mode: Json | Relaxed, input: "\"hello\\\nworld\"",
+		expect: []Token{{ctx: RootValue, typ: String, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-json-relaxed-crlf": {
+		mode: Json | Relaxed, input: "\"hello\\\r\nworld\"",
+		expect: []Token{{ctx: RootValue, typ: String, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 15, Line: 1, Char: 6},
+			{Byte: 15, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-json-relaxed-cr": {
+		mode: Json | Relaxed, input: "\"hello\\\rworld\"",
+		expect: []Token{{ctx: RootValue, typ: String, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 14, Line: 1, Char: 6},
+			{Byte: 14, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-json-relaxed-u2028": {
+		mode: Json | Relaxed, input: "\"hello\\\u2028world\"",
+		expect: []Token{{ctx: RootValue, typ: String, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 16, Line: 1, Char: 6},
+			{Byte: 16, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-json-relaxed-u2029": {
+		mode: Json | Relaxed, input: "\"hello\\\u2029world\"",
+		expect: []Token{{ctx: RootValue, typ: String, token: "helloworld"}},
+		pos: []Position{
+			{Byte: 16, Line: 1, Char: 6},
+			{Byte: 16, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-continuation-json": {
+		mode: Json, input: "\"hello\\\nworld\"",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-double-continuation-cr-json": {
+		mode: Json, input: "\"hello\\\rworld\"",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-double-continuation-u2028-json": {
+		mode: Json, input: "\"hello\\\u2028world\"",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-double-continuation-u2029-json": {
+		mode: Json, input: "\"hello\\\u2029world\"",
+		expect: []Token{{ctx: RootValue, typ: ERROR}},
+		pos: []Position{
+			{Byte: 0, Line: 0, Char: 0},
+			{Byte: 0, Line: 0, Char: 0},
+		},
+	},
+	"string-quote-double-nbsp": {
+		mode: Strict, input: "\"hello\u00a0world\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello\u00a0world",
+		}},
+		pos: []Position{
+			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 14, Line: 0, Char: 14},
+		},
+	},
+	"string-quote-double-line-separator": {
+		mode: Strict, input: "\"hello\u2028world\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello\u2028world",
+		}},
+		pos: []Position{
+			{Byte: 15, Line: 1, Char: 6},
+			{Byte: 15, Line: 1, Char: 6},
+		},
+	},
+	"string-quote-double-utf8": {
+		mode: Strict, input: "\"hello \u2764 world\"",
+		expect: []Token{{
+			ctx: RootValue, typ: String, token: "hello \u2764 world",
+		}},
+		pos: []Position{
+			{Byte: 17, Line: 0, Char: 17},
+			{Byte: 17, Line: 0, Char: 17},
 		},
 	},
 	"string-quote-double-eof": {
-		input: "\"hello", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "\"hello",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-double-eof-escape": {
-		input: "\"hello\\", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "\"hello\\",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
+	"string-quote-double-eof-uspace": {
+		mode: Strict, input: "\"\xC2",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
+	"string-quote-double-unicode-invalid": {
+		mode: Strict, input: "\"\\u!!!!\"",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
+	"string-quote-double-unicode-eof": {
+		mode: Strict, input: "\"\\u",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
+	"string-quote-double-surrogate-eof": {
+		mode: Strict, input: "\"\\uD800",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
+		pos:    []Position{{}, {}},
+		skip:   []TestType{Number},
+	},
 	"string-quote-double-eof-probe": {
-		input: "\"hello\\n", mode: Strict,
-		expect: []Token{{ctx: RootValue, typ: EOF, token: ""}},
+		mode: Strict, input: "\"hello\\n",
+		expect: []Token{{ctx: RootValue, typ: EOF}},
 		pos: []Position{
 			{Byte: 0, Line: 0, Char: 0},
 			{Byte: 0, Line: 0, Char: 0},
 		},
 	},
 	"string-quote-double-probe-unknown": {
-		input: "\"hello\\n\\q\"", mode: Strict,
+		mode: Strict, input: "\"hello\\n\\q\"",
 		expect: []Token{
 			{ctx: RootValue, typ: String, token: "hello\n\\q"},
 		},
@@ -1774,7 +2287,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"string-quote-double-probe-unicode": {
-		input: "\"hello\\n\\u0041\"", mode: Json,
+		mode: Json, input: "\"hello\\n\\u0041\"",
 		expect: []Token{
 			{ctx: RootValue, typ: String, token: "hello\nA"},
 		},
@@ -1786,7 +2299,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Simple and complex arrays.
 	"array-empty": {
-		input: "[]", mode: Json,
+		mode: Json, input: "[]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
@@ -1798,19 +2311,19 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-empty-space": {
-		input: uspaces + "[ ]" + uspaces_, mode: Strict,
+		mode: Strict, input: uspaces + "[ ]" + uspaces_,
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: ArrayEnd, token: "]"},
 		},
 		pos: []Position{
-			{Byte: 18, Line: 3, Char: 3},
-			{Byte: 20, Line: 3, Char: 5},
-			{Byte: 37, Line: 6, Char: 2},
+			{Byte: 18, Line: 4, Char: 3},
+			{Byte: 20, Line: 4, Char: 5},
+			{Byte: 37, Line: 8, Char: 2},
 		},
 	},
 	"array-token": {
-		input: "[null,true,false]", mode: Json,
+		mode: Json, input: "[null,true,false]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Null, token: "null"},
@@ -1832,7 +2345,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-token-space": {
-		input: "[ null , true , false ]", mode: Json,
+		mode: Json, input: "[ null , true , false ]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Null, token: "null"},
@@ -1854,7 +2367,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-string": {
-		input: "[\"hello\",\"world\"]", mode: Json,
+		mode: Json, input: "[\"hello\",\"world\"]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: String, token: "hello"},
@@ -1872,7 +2385,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-string-space": {
-		input: "[ \"hello\" , \"world\" ]", mode: Json,
+		mode: Json, input: "[ \"hello\" , \"world\" ]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: String, token: "hello"},
@@ -1890,7 +2403,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-number": {
-		input: "[9,0.123e-4]", mode: Extended,
+		mode: Extended, input: "[9,0.123e-4]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Integer, token: "9"},
@@ -1908,7 +2421,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-number-space": {
-		input: "[ 9 , 0.123e-4 ]", mode: Extended,
+		mode: Extended, input: "[ 9 , 0.123e-4 ]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Integer, token: "9"},
@@ -1926,7 +2439,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-number-ext": {
-		input: "[NaN,Infinity,0x1a3f,1+2i]", mode: Extended,
+		mode: Extended, input: "[NaN,Infinity,0x1a3f,1+2i]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: NaN, token: "NaN"},
@@ -1952,7 +2465,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-number-ext-space": {
-		input: "[ NaN , Infinity , 0x1a3f , 1+2i ]", mode: Extended,
+		mode: Extended, input: "[ NaN , Infinity , 0x1a3f , 1+2i ]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: NaN, token: "NaN"},
@@ -1978,7 +2491,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-object-empty": {
-		input: "[{},{}]", mode: Json,
+		mode: Json, input: "[{},{}]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: ObjectStart, token: "{"},
@@ -2000,7 +2513,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-object-minimal": {
-		input: "[{\"key\":\"value\"}]", mode: Json,
+		mode: Json, input: "[{\"key\":\"value\"}]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: ObjectStart, token: "{"},
@@ -2022,7 +2535,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-object-relaxed": {
-		input: "[,{key:value,},]", mode: Relaxed,
+		mode: Relaxed, input: "[,{key:value,},]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Comma, token: ","},
@@ -2052,7 +2565,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Multi-comma array cases.
 	"array-comma-leading": {
-		input: "[,1,2]", mode: Extended,
+		mode: Extended, input: "[,1,2]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Comma, token: ","},
@@ -2072,7 +2585,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-comma-trailing": {
-		input: "[1,2,]", mode: Extended,
+		mode: Extended, input: "[1,2,]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Integer, token: "1"},
@@ -2092,7 +2605,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-comma-multi": {
-		input: "[1,,2]", mode: Extended,
+		mode: Extended, input: "[1,,2]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Integer, token: "1"},
@@ -2112,7 +2625,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"array-comma-only": {
-		input: "[,,,,]", mode: Extended,
+		mode: Extended, input: "[,,,,]",
 		expect: []Token{
 			{ctx: RootValue, typ: ArrayStart, token: "["},
 			{ctx: ArrayValue, typ: Comma, token: ","},
@@ -2134,7 +2647,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Simple and complex objects.
 	"object-empty": {
-		input: "{}", mode: Json,
+		mode: Json, input: "{}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
@@ -2145,20 +2658,32 @@ var scanTestCases = map[string]scanParams{
 			{Byte: 2, Line: 0, Char: 2},
 		},
 	},
-	"object-empty-space": {
-		input: uspaces + "{ }" + uspaces_, mode: Strict,
+	"object-empty-crlf": {
+		mode: Strict, input: "\r\n{}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
 		},
 		pos: []Position{
-			{Byte: 18, Line: 3, Char: 3},
-			{Byte: 20, Line: 3, Char: 5},
-			{Byte: 37, Line: 6, Char: 2},
+			{Byte: 3, Line: 1, Char: 1},
+			{Byte: 4, Line: 1, Char: 2},
+			{Byte: 4, Line: 1, Char: 2},
+		},
+	},
+	"object-empty-space": {
+		mode: Strict, input: uspaces + "{ }" + uspaces_,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 18, Line: 4, Char: 3},
+			{Byte: 20, Line: 4, Char: 5},
+			{Byte: 37, Line: 8, Char: 2},
 		},
 	},
 	"object-value-comma": {
-		input: `{"key":,}`, mode: Relaxed,
+		mode: Relaxed, input: `{"key":,}`,
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "key"},
@@ -2176,7 +2701,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-value-end": {
-		input: `{"key":}`, mode: Relaxed,
+		mode: Relaxed, input: `{"key":}`,
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "key"},
@@ -2192,7 +2717,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-key-zero": {
-		input: `{:1}`, mode: Relaxed,
+		mode: Relaxed, input: `{:1}`,
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Zero, token: ":"},
@@ -2208,7 +2733,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-value-comma-strict": {
-		input: `{"key":,}`, mode: Strict,
+		mode: Strict, input: `{"key":,}`,
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "key"},
@@ -2226,7 +2751,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-simple": {
-		input: "{\"null\":null,\"key\":\"value\"}", mode: Json,
+		mode: Json, input: "{\"null\":null,\"key\":\"value\"}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "null"},
@@ -2252,7 +2777,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-simple-space": {
-		input: "{ \"null\" : null , \"key\" : \"value\" }", mode: Json,
+		mode: Json, input: "{ \"null\" : null , \"key\" : \"value\" }",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "null"},
@@ -2278,7 +2803,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-array-empty": {
-		input: "{\"array\":[]}", mode: Json,
+		mode: Json, input: "{\"array\":[]}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: String, token: "array"},
@@ -2298,7 +2823,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-array-ext": {
-		input: "{:[NaN,Infinity,],:,}", mode: Extended,
+		mode: Extended, input: "{:[NaN,Infinity,],:,}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Colon, token: ":"},
@@ -2332,7 +2857,7 @@ var scanTestCases = map[string]scanParams{
 
 	// Multi-comma object cases.
 	"object-comma": {
-		input: "{,key:val,}", mode: Relaxed,
+		mode: Relaxed, input: "{,key:val,}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Comma, token: ","},
@@ -2354,7 +2879,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-comma-multi": {
-		input: "{key:val,,,other:val}", mode: Relaxed,
+		mode: Relaxed, input: "{key:val,,,other:val}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Plain, token: "key"},
@@ -2384,7 +2909,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-comma-only": {
-		input: "{,,}", mode: Extended,
+		mode: Extended, input: "{,,}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Comma, token: ","},
@@ -2401,8 +2926,302 @@ var scanTestCases = map[string]scanParams{
 	},
 
 	// Object keys that are also values.
+	"object-identifier-strict": {
+		mode: Strict, input: "{name:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "name"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 5, Line: 0, Char: 5},
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 7, Line: 0, Char: 7},
+			{Byte: 8, Line: 0, Char: 8},
+			{Byte: 8, Line: 0, Char: 8},
+		},
+	},
+	"object-identifier-strict-continuation": {
+		mode: Strict, input: "{_name2$:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "_name2$"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 8, Line: 0, Char: 8},
+			{Byte: 9, Line: 0, Char: 9},
+			{Byte: 10, Line: 0, Char: 10},
+			{Byte: 11, Line: 0, Char: 11},
+			{Byte: 11, Line: 0, Char: 11},
+		},
+	},
+	"object-identifier-strict-unicode": {
+		mode: Strict, input: `{é́2:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "é́2"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 6, Line: 0, Char: 6},
+			{Byte: 7, Line: 0, Char: 7},
+			{Byte: 8, Line: 0, Char: 8},
+			{Byte: 9, Line: 0, Char: 9},
+			{Byte: 9, Line: 0, Char: 9},
+		},
+	},
+	"object-identifier-strict-unicode-parts": {
+		mode: Strict, input: "{a১‿\u200c\u200dো:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "a১‿\u200c\u200dো"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 17, Line: 0, Char: 17},
+			{Byte: 18, Line: 0, Char: 18},
+			{Byte: 19, Line: 0, Char: 19},
+			{Byte: 20, Line: 0, Char: 20},
+			{Byte: 20, Line: 0, Char: 20},
+		},
+	},
+	"object-identifier-strict-escaped": {
+		mode: Strict, input: `{\u0061\u0032:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "a2"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 13, Line: 0, Char: 13},
+			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 15, Line: 0, Char: 15},
+			{Byte: 16, Line: 0, Char: 16},
+			{Byte: 16, Line: 0, Char: 16},
+		},
+	},
+	"object-identifier-strict-mixed-escaped-ascii": {
+		mode: Strict, input: `{\u0061name:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "aname"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 11, Line: 0, Char: 11},
+			{Byte: 12, Line: 0, Char: 12},
+			{Byte: 13, Line: 0, Char: 13},
+			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 14, Line: 0, Char: 14},
+		},
+	},
+	"object-identifier-strict-mixed-escaped-unicode": {
+		mode: Strict, input: `{\u0061é:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "aé"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 9, Line: 0, Char: 9},
+			{Byte: 10, Line: 0, Char: 10},
+			{Byte: 11, Line: 0, Char: 11},
+			{Byte: 12, Line: 0, Char: 12},
+			{Byte: 12, Line: 0, Char: 12},
+		},
+	},
+	"object-identifier-strict-surrogate": {
+		mode: Strict, input: `{\uD801\uDC00:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Plain, token: "𐐀"},
+			{ctx: ObjectColon, typ: Colon, token: ":"},
+			{ctx: ObjectValue, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 13, Line: 0, Char: 13},
+			{Byte: 14, Line: 0, Char: 14},
+			{Byte: 15, Line: 0, Char: 15},
+			{Byte: 16, Line: 0, Char: 16},
+			{Byte: 16, Line: 0, Char: 16},
+		},
+	},
+	"object-identifier-strict-invalid-escaped-start": {
+		mode: Strict, input: `{\u0031:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-empty": {
+		mode: Strict, input: "{:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Colon, token: ":"},
+			{ctx: ObjectKey, typ: Integer, token: "0"},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 2, Line: 0, Char: 2},
+			{Byte: 3, Line: 0, Char: 3},
+			{Byte: 4, Line: 0, Char: 4},
+			{Byte: 4, Line: 0, Char: 4},
+		},
+	},
+	"object-identifier-strict-delimiter": {
+		mode: Strict, input: "{,}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: Comma, token: ","},
+			{ctx: ObjectKey, typ: ObjectEnd, token: "}"},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 2, Line: 0, Char: 2},
+			{Byte: 3, Line: 0, Char: 3},
+			{Byte: 3, Line: 0, Char: 3},
+		},
+	},
+	"object-identifier-strict-invalid-slash": {
+		mode: Strict, input: "{/}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-invalid-punctuation": {
+		mode: Strict, input: "{@:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-unterminated": {
+		mode: Strict, input: "{a",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-incomplete-unicode": {
+		mode: Strict, input: "{a\xC2",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-invalid-rune": {
+		mode: Strict, input: "{\xFF:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-incomplete-escape": {
+		mode: Strict, input: `{\u`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-invalid-escape": {
+		mode: Strict, input: `{\x61:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-strict-invalid-hex": {
+		mode: Strict, input: `{\uZZZZ:0}`,
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
+	"object-identifier-json": {
+		mode: Json, input: "{name:0}",
+		expect: []Token{
+			{ctx: RootValue, typ: ObjectStart, token: "{"},
+			{ctx: ObjectKey, typ: ERROR},
+		},
+		pos: []Position{
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+			{Byte: 1, Line: 0, Char: 1},
+		},
+	},
 	"object-token": {
-		input: "{null:null,true:true,false:false}", mode: Strict,
+		mode: Strict, input: "{null:null,true:true,false:false}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Null, token: "null"},
@@ -2436,7 +3255,7 @@ var scanTestCases = map[string]scanParams{
 		},
 	},
 	"object-complex": {
-		input: "{1+2i:1+2i}", mode: Extended,
+		mode: Extended, input: "{1+2i:1+2i}",
 		expect: []Token{
 			{ctx: RootValue, typ: ObjectStart, token: "{"},
 			{ctx: ObjectKey, typ: Complex, token: "1+2i"},
@@ -2460,20 +3279,22 @@ var scanTestCases = map[string]scanParams{
 // flexible tokenization strategies while maintaining a consistent scanning
 // loop.
 func setupScanNext(
-	quoted func(*scanner, byte) (byte, []byte, int),
-	numbers func(*scanner, int, []byte) (byte, int, int),
-	relaxed func(*scanner) (byte, []byte, int),
+	quoted_ func(*scanner, byte) (byte, []byte, int),
+	numbers_ func(*scanner, int, []byte) (byte, int, int),
+	relaxed_ func(*scanner) (byte, []byte, int),
 ) func(*scanner, ScanContext) (byte, []byte) {
 	return func(s *scanner, ctx ScanContext) (byte, []byte) {
-		relax := s.mode&Relaxed != 0
 		eof := s.reader.err != nil
-		if skip := s.skip(0); skip != 0 {
+		relaxed := s.mode&Relaxed != 0
+		if skip := s.skip(0); skip < 0 {
+			return ERROR, nil
+		} else if skip != 0 {
 			s.reader.advance(skip)
 		}
 
 		char, ok := s.reader.peek()
 		if !ok {
-			if relax && !eof && s.zeroRoot(ctx) {
+			if relaxed && !eof && s.zeroRoot(ctx) {
 				return Zero, nil
 			}
 
@@ -2482,7 +3303,7 @@ func setupScanNext(
 
 		switch mask[char] & base {
 		case delim:
-			if relax && s.zeroToken(ctx, char) {
+			if relaxed && s.zeroToken(ctx, char) {
 				return s.commit(Zero, s.reader.tokens(1), 1)
 			}
 
@@ -2496,21 +3317,25 @@ func setupScanNext(
 			}
 
 		case number:
-			if typ, offset, _ := numbers(s, 0, s.reader.window()); typ != EOF {
+			if typ, offset, _ := numbers_(s, 0, s.reader.window()); typ != EOF {
 				token := s.reader.tokens(offset)
 
 				return s.commit(typ, token, offset)
 			}
 
 		case strng:
-			return s.commit(quoted(s, char))
+			return s.commit(quoted_(s, char))
 		}
 
-		if relax {
-			return s.commit(relaxed(s))
+		if relaxed {
+			return s.commit(relaxed_(s))
+		} else if ctx == ObjectKey && s.mode&(Json|Relaxed) == 0 {
+			if typ, token, offset, ok := s.identifier(); ok {
+				return s.commit(typ, token, offset)
+			}
 		}
 
-		return EOF, nil
+		return ERROR, nil
 	}
 }
 
@@ -2519,20 +3344,22 @@ func setupScanNext(
 // flexible tokenization strategies while maintaining a consistent scanning
 // loop.
 func setupScanNextx(
-	quoted func(*scanner, byte) (byte, []byte, int),
-	numbers func(*scanner, int, []byte) (byte, int, int),
-	relaxed func(*scanner) (byte, []byte, int),
+	quoted_ func(*scanner, byte) (byte, []byte, int),
+	numbers_ func(*scanner, int, []byte) (byte, int, int),
+	relaxed_ func(*scanner) (byte, []byte, int),
 ) func(*scanner, ScanContext) (byte, []byte) {
 	return func(s *scanner, ctx ScanContext) (byte, []byte) {
-		relax := s.mode&Relaxed != 0
 		eof := s.reader.err != nil
-		if skip := s.skip(0); skip != 0 {
+		relaxed := s.mode&Relaxed != 0
+		if skip := s.skip(0); skip < 0 {
+			return ERROR, nil
+		} else if skip != 0 {
 			s.reader.advance(skip)
 		}
 
 		ch, ok := s.reader.peek()
 		if !ok {
-			if relax && !eof && s.zeroRoot(ctx) {
+			if relaxed && !eof && s.zeroRoot(ctx) {
 				return Zero, nil
 			}
 
@@ -2542,13 +3369,13 @@ func setupScanNextx(
 		kind := mask[ch] & base
 		//nolint:staticcheck // priority speed.
 		if kind == delim {
-			if relax && s.zeroToken(ctx, ch) {
+			if relaxed && s.zeroToken(ctx, ch) {
 				return s.commit(Zero, s.reader.tokens(1), 1)
 			}
 
 			return s.commit(ch, s.reader.tokens(1), 1)
 		} else if kind == strng {
-			return s.commit(quoted(s, ch))
+			return s.commit(quoted_(s, ch))
 		} else if kind == keyword {
 			if offset, _ := s.keyword(ch); offset != 0 {
 				token := s.reader.tokens(offset)
@@ -2556,18 +3383,22 @@ func setupScanNextx(
 				return s.commit(ch, token, offset)
 			}
 		} else if kind == number {
-			if typ, offset, _ := numbers(s, 0, s.reader.window()); typ != EOF {
+			if typ, offset, _ := numbers_(s, 0, s.reader.window()); typ != EOF {
 				token := s.reader.tokens(offset)
 
 				return s.commit(typ, token, offset)
 			}
 		}
 
-		if relax {
-			return s.commit(relaxed(s))
+		if relaxed {
+			return s.commit(relaxed_(s))
+		} else if ctx == ObjectKey && s.mode&(Json|Relaxed) == 0 {
+			if typ, token, offset, ok := s.identifier(); ok {
+				return s.commit(typ, token, offset)
+			}
 		}
 
-		return EOF, nil
+		return ERROR, nil
 	}
 }
 
@@ -2576,13 +3407,13 @@ func setupScanNextx(
 // This allows for flexible tokenization strategies for testing while
 // maintaining a consistent scanning loop.
 func setupScanNext_(
-	quoted func(*scanner, byte) (byte, []byte, int, int, int),
-	numbers func(*scanner, int, []byte) (byte, int, int),
-	relaxed func(*scanner) (byte, []byte, int, int, int),
+	quoted_ func(*scanner, byte) (byte, []byte, int, int, int),
+	numbers_ func(*scanner, int, []byte) (byte, int, int),
+	relaxed_ func(*scanner) (byte, []byte, int, int, int),
 ) func(*scanner, ScanContext) (byte, []byte) {
 	return func(s *scanner, ctx ScanContext) (byte, []byte) {
-		relax := s.mode&Relaxed != 0
 		eof := s.reader.err != nil
+		relaxed := s.mode&Relaxed != 0
 		offset, line, char, token := s.space_()
 		if offset != 0 {
 			return s.commit_(Space, token, offset, line, char)
@@ -2590,7 +3421,7 @@ func setupScanNext_(
 
 		ch, ok := s.reader.peek()
 		if !ok {
-			if relax && !eof && s.zeroRoot(ctx) {
+			if relaxed && !eof && s.zeroRoot(ctx) {
 				return Zero, nil
 			}
 
@@ -2599,16 +3430,21 @@ func setupScanNext_(
 
 		switch mask[ch] & base {
 		case delim:
-			if relax && s.zeroToken(ctx, ch) {
+			if relaxed && s.zeroToken(ctx, ch) {
 				return s.commit_(Zero, s.reader.tokens(1), 1, 0, 1)
 			}
 
 			return s.commit_(ch, s.reader.tokens(1), 1, 0, 1)
 
 		case comment:
-			typ, token, offset, line, char := s.comment_(0)
-			if offset != 0 {
+			if s.mode&Json != 0 {
+				return ERROR, nil
+			}
+
+			if typ, token, offset, line, char := s.comment_(0); offset != 0 {
 				return s.commit_(typ, token, offset, line, char)
+			} else if typ == ERROR {
+				return typ, token
 			}
 
 		case keyword:
@@ -2619,7 +3455,7 @@ func setupScanNext_(
 			}
 
 		case number:
-			ch, offset, _ := numbers(s, 0, s.reader.window())
+			ch, offset, _ := numbers_(s, 0, s.reader.window())
 			if ch != EOF {
 				token := s.reader.tokens(offset)
 
@@ -2627,14 +3463,18 @@ func setupScanNext_(
 			}
 
 		case strng:
-			return s.commit_(quoted(s, ch))
+			return s.commit_(quoted_(s, ch))
 		}
 
-		if relax {
-			return s.commit_(relaxed(s))
+		if relaxed {
+			return s.commit_(relaxed_(s))
+		} else if ctx == ObjectKey && s.mode&(Json|Relaxed) == 0 {
+			if typ, token, offset, ok := s.identifier(); ok {
+				return s.commit_(typ, token, offset, 0, offset)
+			}
 		}
 
-		return EOF, nil
+		return ERROR, nil
 	}
 }
 
@@ -2645,13 +3485,13 @@ func setupScanNext_(
 //
 //revive:disable:max-control-nesting // prioritize speed.
 func setupScanNext_x(
-	quoted func(*scanner, byte) (byte, []byte, int, int, int),
-	numbers func(*scanner, int, []byte) (byte, int, int),
-	relaxed func(*scanner) (byte, []byte, int, int, int),
+	quoted_ func(*scanner, byte) (byte, []byte, int, int, int),
+	numbers_ func(*scanner, int, []byte) (byte, int, int),
+	relaxed_ func(*scanner) (byte, []byte, int, int, int),
 ) func(*scanner, ScanContext) (byte, []byte) {
 	return func(s *scanner, ctx ScanContext) (byte, []byte) {
-		relax := s.mode&Relaxed != 0
 		eof := s.reader.err != nil
+		relaxed := s.mode&Relaxed != 0
 		offset, line, char, token := s.space_()
 		if offset != 0 {
 			return s.commit_(Space, token, offset, line, char)
@@ -2659,7 +3499,7 @@ func setupScanNext_x(
 
 		ch, ok := s.reader.peek()
 		if !ok {
-			if relax && !eof && s.zeroRoot(ctx) {
+			if relaxed && !eof && s.zeroRoot(ctx) {
 				return Zero, nil
 			}
 
@@ -2669,13 +3509,13 @@ func setupScanNext_x(
 		kind := mask[ch] & base
 		//nolint:staticcheck // priority speed.
 		if kind == delim {
-			if relax && s.zeroToken(ctx, ch) {
+			if relaxed && s.zeroToken(ctx, ch) {
 				return s.commit_(Zero, s.reader.tokens(1), 1, 0, 1)
 			}
 
 			return s.commit_(ch, s.reader.tokens(1), 1, 0, 1)
 		} else if kind == strng {
-			return s.commit_(quoted(s, ch))
+			return s.commit_(quoted_(s, ch))
 		} else if kind == keyword {
 			if offset, _ := s.keyword(ch); offset != 0 {
 				token := s.reader.tokens(offset)
@@ -2683,24 +3523,33 @@ func setupScanNext_x(
 				return s.commit_(ch, token, offset, 0, offset)
 			}
 		} else if kind == number {
-			typ, offset, _ := numbers(s, 0, s.reader.window())
+			typ, offset, _ := numbers_(s, 0, s.reader.window())
 			if typ != EOF {
 				token := s.reader.tokens(offset)
 
 				return s.commit_(typ, token, offset, 0, offset)
 			}
 		} else if kind == comment {
-			typ, token, offset, line, char := s.comment_(0)
-			if offset != 0 {
+			if s.mode&Json != 0 {
+				return ERROR, nil
+			}
+
+			if typ, token, offset, line, char := s.comment_(0); offset != 0 {
 				return s.commit_(typ, token, offset, line, char)
+			} else if typ == ERROR {
+				return typ, token
 			}
 		}
 
-		if relax {
-			return s.commit_(relaxed(s))
+		if relaxed {
+			return s.commit_(relaxed_(s))
+		} else if ctx == ObjectKey && s.mode&(Json|Relaxed) == 0 {
+			if typ, token, offset, ok := s.identifier(); ok {
+				return s.commit_(typ, token, offset, 0, offset)
+			}
 		}
 
-		return EOF, nil
+		return ERROR, nil
 	}
 }
 
@@ -2727,8 +3576,10 @@ func testScanNext(
 			scanner.SetMode(param.mode)
 
 			pos := append([]Position{{Byte: 0, Line: 0, Char: 0}}, param.pos...)
-			expect := param.expect
-			expect = append(expect, Token{ctx: RootValue, typ: EOF, token: ""})
+			expect := slices.Clone(param.expect)
+			if !expect.Matches(ERROR, EOF) {
+				expect = append(expect, Token{ctx: RootValue, typ: EOF})
+			}
 
 			skipped := 0
 			for index, expect := range expect {
@@ -2764,7 +3615,9 @@ func testScanNext(
 			}
 
 			assert.Equal(t, param.mode, scanner.GetMode())
-			assert.Equal(t, io.EOF, scanner.Error())
+			if !param.expect.Matches(ERROR, EOF) {
+				assert.Equal(t, io.EOF, scanner.Error())
+			}
 		})
 }
 
@@ -2781,11 +3634,6 @@ func TestScanNext(t *testing.T) {
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
 	testScanNext(t, "nextx-quoted", size, true, setupScanNextx(
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
-	testScanNext(t, "next-quotedx", size, true, setupScanNext(
-		(*scanner).quotedx, (*scanner).number, (*scanner).relaxed))
-	testScanNext(t, "next-relaxedx", size, true, setupScanNext(
-		(*scanner).quoted, (*scanner).number, (*scanner).relaxedx),
-		ScanModes(Strict, Json))
 
 	testScanNext(t, "next-debug", size+1, false,
 		(*scanner).Next_, test.All[scanParams]())
@@ -2793,10 +3641,6 @@ func TestScanNext(t *testing.T) {
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
 	testScanNext(t, "nextx-debug-quoted", size+1, false, setupScanNext_x(
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
-	testScanNext(t, "next-debug-quotedx", size, false, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_))
-	testScanNext(t, "next-debug-relaxedx", size, false, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_x))
 }
 
 // benchmarkScanNext benchmarks the scanning of tokens using the provided next
@@ -2828,7 +3672,7 @@ func benchmarkScanNext(
 
 				for {
 					typ, token := next(&scanner, Unknown)
-					if typ == EOF {
+					if typ == EOF || typ == ERROR {
 						break
 					}
 					runtime.KeepAlive(token)
@@ -2850,10 +3694,6 @@ func BenchmarkScanNext(b *testing.B) {
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
 	benchmarkScanNext(b, "nextx-quoted", size, setupScanNextx(
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
-	benchmarkScanNext(b, "next-quotedx", size, setupScanNext(
-		(*scanner).quotedx, (*scanner).number, (*scanner).relaxed))
-	benchmarkScanNext(b, "next-relaxedx", size, setupScanNext(
-		(*scanner).quoted, (*scanner).number, (*scanner).relaxedx))
 
 	benchmarkScanNext(b, "next-debug", size+1,
 		(*scanner).Next_, test.All[scanParams]())
@@ -2861,10 +3701,6 @@ func BenchmarkScanNext(b *testing.B) {
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
 	benchmarkScanNext(b, "nextx-debug-quoted", size, setupScanNext_x(
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
-	benchmarkScanNext(b, "next-debug-quotedx", size, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_))
-	benchmarkScanNext(b, "next-debug-relaxedx", size, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_x))
 }
 
 // testScanFile tests the scanning of tokens from a file using the provided next
@@ -2888,7 +3724,7 @@ func testScanFile(
 				typ, token := next(scanner, Unknown)
 
 				// Then
-				if typ == EOF {
+				if typ == EOF || typ == ERROR {
 					break
 				} else if typ == Space {
 					spaces += len(token)
@@ -2921,18 +3757,10 @@ func TestScanFile(t *testing.T) {
 		(*scanner).quoted, (*scanner).numbers, (*scanner).relaxed))
 	testScanFile(t, "next-quoted", size, setupScanNext(
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
-	testScanFile(t, "next-quotedx", size, setupScanNext(
-		(*scanner).quotedx, (*scanner).number, (*scanner).relaxed))
-	testScanFile(t, "next-relaxedx", size, setupScanNext(
-		(*scanner).quoted, (*scanner).number, (*scanner).relaxedx))
 
 	testScanFile(t, "next-debug", size, (*scanner).Next_)
 	testScanFile(t, "next-debug-quoted", size, setupScanNext_(
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
-	testScanFile(t, "next-debug-quotedx", size, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_))
-	testScanFile(t, "next-debug-relaxedx", size, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_x))
 }
 
 // benchmarkScanFile benchmarks the scanning of tokens from a file using the
@@ -2964,7 +3792,7 @@ func benchmarkScanFile(
 					typ, token := next(&scanner, Unknown)
 
 					// Then
-					if typ == EOF {
+					if typ == EOF || typ == ERROR {
 						break
 					} else if typ == Space {
 						spaces += len(token)
@@ -2998,20 +3826,12 @@ func BenchmarkScanFile(b *testing.B) {
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
 	benchmarkScanFile(b, "nextx-quoted", size, setupScanNextx(
 		(*scanner).quoted, (*scanner).number, (*scanner).relaxed))
-	benchmarkScanFile(b, "next-quotedx", size, setupScanNext(
-		(*scanner).quotedx, (*scanner).number, (*scanner).relaxed))
-	benchmarkScanFile(b, "next-relaxedx", size, setupScanNext(
-		(*scanner).quoted, (*scanner).number, (*scanner).relaxedx))
 
 	benchmarkScanFile(b, "next-debug", size+1, (*scanner).Next_)
 	benchmarkScanFile(b, "next-debug-quoted", size, setupScanNext_(
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
 	benchmarkScanFile(b, "nextx-debug-quoted", size, setupScanNext_x(
 		(*scanner).quoted_, (*scanner).number, (*scanner).relaxed_))
-	benchmarkScanFile(b, "next-debug-quotedx", size, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_))
-	benchmarkScanFile(b, "next-debug-relaxedx", size, setupScanNext_(
-		(*scanner).quoted_x, (*scanner).number, (*scanner).relaxed_x))
 }
 
 //
@@ -3346,7 +4166,8 @@ func setupValidString(
 	t test.Test, param scanParams,
 ) (string, []Token) {
 	input, expect := param.input, slices.Clone(param.expect)
-	if param.mode&Json == Json && expect[0].typ == String {
+	if param.mode&Json == Json && param.mode&Relaxed == 0 &&
+		expect[0].typ == String {
 		err := json.Unmarshal([]byte(input), new(string))
 		assert.NoError(t, err, "invalid string: '%s'", input)
 	}
@@ -3429,8 +4250,8 @@ func testScanString(
 			input, expect := setupValidString(t, param)
 
 			// Given
-			scanner := test.Cast[*scanner](NewScannerSource(
-				strings.NewReader(input), make([]byte, 0, 64)))
+			scanner := test.Cast[*scanner](NewScannerSource(NewTestReader(
+				strings.NewReader(input), 1), make([]byte, 0, 64)))
 			scanner.SetMode(param.mode)
 			scanner.reader.skip()
 			window := scanner.reader.window()
@@ -3452,20 +4273,19 @@ func testScanString(
 				"string: %s", input)
 			assert.Equal(t, len(expect[0].token), len(buffer),
 				"string: %s", input)
-			// TODO: find a way to test the offset.
-			assert.Equal(t, offset, offset, "string: %s", input)
+			if expect[0].typ == EOF || expect[0].typ == ERROR {
+				assert.Nil(t, buffer, "string: %s", input)
+				// TODO: find a way to test the offset.
+				assert.Equal(t, 0, offset, "string: %s", input)
+			}
 		})
 }
 
 func TestScanString(t *testing.T) {
 	testScanString(t, "quoted", quoted, nil)
-	testScanString(t, "quotedx", quotedx, nil)
 	testScanString(t, "quotedo", quotedO, nil)
-	testScanString(t, "quotedox", quotedOx, nil)
 	testScanString(t, "relaxed", nil, relaxed)
-	testScanString(t, "relaxedx", nil, relaxedx)
 	testScanString(t, "relaxedo", nil, relaxedO)
-	testScanString(t, "relaxedox", nil, relaxedOx)
 }
 
 func benchmarkScanString(
@@ -3511,83 +4331,9 @@ func benchmarkScanString(
 
 func BenchmarkScanString(b *testing.B) {
 	benchmarkScanString(b, "quoted", quoted, nil)
-	benchmarkScanString(b, "quotedx", quotedx, nil)
 	benchmarkScanString(b, "quotedo", quotedO, nil)
-	benchmarkScanString(b, "quotedox", quotedOx, nil)
 	benchmarkScanString(b, "relaxed", nil, relaxed)
-	benchmarkScanString(b, "relaxedx", nil, relaxedx)
 	benchmarkScanString(b, "relaxedo", nil, relaxedO)
-	benchmarkScanString(b, "relaxedox", nil, relaxedOx)
-}
-
-// scannerStringFailParams holds the test parameters for scanner fail paths.
-type scannerStringFailParams struct {
-	input   string
-	quoted  func(*scanner, byte) (byte, []byte, int)
-	relaxed func(*scanner) (byte, []byte, int)
-}
-
-var scannerStringFailTestCases = map[string]scannerStringFailParams{
-	// Invalid unicode in a double-quoted string.
-	"quoted-unicode-fail": {
-		input: "\"\\u!!!!\"", quoted: (*scanner).quoted,
-	},
-	// Invalid unicode in a quotedo string.
-	"quotedo-unicode-fail": {
-		input: "\"\\u!!!!\"", quoted: quotedO,
-	},
-	// EOF in the escape sub-loop of a relaxed string.
-	"relaxed-eof-escape": {
-		input: "hello\\", relaxed: (*scanner).relaxed,
-	},
-	// EOF after first byte of UTF-8 whitespace in relaxed.
-	"relaxed-eof-uspace": {
-		input: "hello\xC2", relaxed: (*scanner).relaxed,
-	},
-	// Invalid unicode in a relaxed string.
-	"relaxed-unicode-fail": {
-		input: "hello\\u!!!!,", relaxed: (*scanner).relaxed,
-	},
-	// EOF in the escape sub-loop of a relaxedo string.
-	"relaxedo-eof-escape": {
-		input: "hello\\", relaxed: relaxedO,
-	},
-	// EOF after first byte of UTF-8 whitespace in relaxedo.
-	"relaxedo-eof-uspace": {
-		input: "hello\xC2", relaxed: relaxedO,
-	},
-	// Invalid unicode in a relaxedo string.
-	"relaxedo-unicode-fail": {
-		input: "hello\\u!!!!,", relaxed: relaxedO,
-	},
-}
-
-// TestScanStringFail tests the error return paths in all string scanner
-// functions that result in a zero offset and nil token (invalid input).
-func TestScanStringFail(t *testing.T) {
-	test.Map(t, scannerStringFailTestCases).
-		Run(func(t test.Test, param scannerStringFailParams) {
-			// Given
-			scanner := test.Cast[*scanner](NewScannerSource(NewTestReader(
-				strings.NewReader(param.input), 1), make([]byte, 0, 64)))
-			scanner.reader.extend()
-			window := scanner.reader.window()
-			typ, token, offset := byte(0), []byte(nil), 0
-
-			// When
-			if window[0] == Quote || window[0] == String {
-				if param.quoted != nil {
-					typ, token, offset = param.quoted(scanner, window[0])
-				}
-			} else if param.relaxed != nil {
-				typ, token, offset = param.relaxed(scanner)
-			}
-
-			// Then
-			assert.Equal(t, 0, offset)
-			assert.Nil(t, token)
-			assert.Equal(t, EOF, typ)
-		})
 }
 
 //
@@ -3732,5 +4478,5 @@ func benchmarkScanUnicode(
 
 func BenchmarkScanUnicode(b *testing.B) {
 	benchmarkScanUnicode(b, "unicode", (*scanner).unicode)
-	// benchmarkScanUnicode(b, "unicodex", (*scanner).unicodex)
+	benchmarkScanUnicode(b, "unicodex", (*scanner).unicodex)
 }

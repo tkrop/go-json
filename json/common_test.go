@@ -31,8 +31,28 @@ type Token struct {
 	token string
 }
 
-// Wrapper wraps a `Scanner` and adds test assertions for token sequences.
-type Wrapper struct {
+// Tokens represents a slice of scanned tokens.
+type Tokens []Token
+
+// Matches returns true if the last token in the slice matches one of the provided types.
+func (t Tokens) Matches(typ ...byte) bool {
+	if len(t) == 0 {
+		return false
+	}
+
+	token := t[len(t)-1]
+
+	for _, t := range typ {
+		if token.typ == t {
+			return true
+		}
+	}
+
+	return false
+}
+
+// testScanner wraps a `Scanner` and adds test assertions for token sequences.
+type testScanner struct {
 	Scanner
 	t      test.Test
 	tokens []Token
@@ -41,13 +61,13 @@ type Wrapper struct {
 	pindex int
 }
 
-// NewWrapper creates a new Wrapper instance that wraps the given scanner and
-// adds test assertions for token sequences and positions.
-func NewWrapper(
+// NewTestScanner creates a new test scanner wrapping the given scanner while
+// adding test assertions for token sequences and positions.
+func NewTestScanner(
 	scanner Scanner, t test.Test,
 	tokens []Token, pos []Position,
-) *Wrapper {
-	return &Wrapper{
+) *testScanner {
+	return &testScanner{
 		Scanner: scanner,
 		t:       t,
 		tokens:  tokens,
@@ -57,7 +77,7 @@ func NewWrapper(
 
 // Next wraps the `Next` method of the scanner and asserts the expected token
 // sequence.
-func (s *Wrapper) Next(ctx ScanContext) (byte, []byte) {
+func (s *testScanner) Next(ctx ScanContext) (byte, []byte) {
 	typ, token := s.Scanner.Next(ctx)
 	assert.Equal(s.t, s.tokens[s.tindex], Token{
 		ctx: ctx, typ: typ, token: string(token),
@@ -69,7 +89,7 @@ func (s *Wrapper) Next(ctx ScanContext) (byte, []byte) {
 
 // Position wraps the `Position` method of the `Scanner` and asserts the
 // expected position.
-func (s *Wrapper) Position() Position {
+func (s *testScanner) Position() Position {
 	pos := s.Scanner.Position()
 	if s.pindex < len(s.pos) {
 		assert.Equal(s.t, s.pos[s.pindex], pos,
@@ -82,7 +102,8 @@ func (s *Wrapper) Position() Position {
 	return pos
 }
 
-func (s *Wrapper) Validate() {
+// Validate asserts that all expected tokens and positions have been consumed.
+func (s *testScanner) Validate() {
 	assert.Equal(s.t, len(s.tokens), s.tindex, "not all tokens were consumed")
 	assert.Equal(s.t, len(s.pos), s.pindex, "not all positions were consumed")
 }
@@ -151,7 +172,7 @@ func countFile(scanner *scanner) (delims, chars, spaces int) {
 	for {
 		typ, token := scanner.Next_(RootValue)
 		switch typ {
-		case EOF:
+		case EOF, ERROR:
 			return delims, chars, spaces
 		case Space:
 			spaces += utf8.RuneCount(token)
