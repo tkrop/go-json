@@ -58,12 +58,14 @@ type mapFieldsAliasCollision struct {
 }
 
 type mapFieldsMixedCase struct {
-	ID    string
+	ID string
+	//revive:disable-next-line:struct-tag
 	Other string `json:",case:ignore"`
 }
 
 type mapFieldsMixedCaseCollision struct {
-	ID    string
+	ID string
+	//revive:disable-next-line:struct-tag
 	Other string `json:"id,case:ignore"`
 }
 

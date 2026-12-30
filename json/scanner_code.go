@@ -134,7 +134,7 @@ func (s *CodeScanner) join(tokens, token []byte) ([]byte, byte) {
 // next returns the appropriate next scanning context based on the
 // current context. This is used to determine how the scanner should interpret
 // the next token in the stream.
-func (s *CodeScanner) next(ctx ScanContext) ScanContext {
+func (*CodeScanner) next(ctx ScanContext) ScanContext {
 	switch ctx {
 	case ArrayValue:
 		return ArrayValue

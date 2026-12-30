@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/adhocore/jsonc v0.10.0
-	github.com/huandu/go-clone v1.8.0
+	github.com/huandu/go-clone v1.8.5
 	github.com/pkg/json v0.0.0-20260504031610-00e60cb5517f
 	github.com/stretchr/testify v1.12.1
 	github.com/titanous/json5 v1.0.0
